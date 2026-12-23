@@ -93,7 +93,6 @@ function showStep(step, opt) {
   const o = opt || {};
   const prevMarks = shownMarks;
   shownTokens = step.tokens; shownMarks = step.marks;
-  drawMarks(step.marks, o.selMark);
   const plans = step.tokens.map(t => {
     const from = disp[t.id];
     if (!o.animate || !from) { disp[t.id] = { x: t.x, y: t.y }; return null; }
@@ -101,7 +100,10 @@ function showStep(step, opt) {
   }).filter(Boolean);
   for (const k in disp) if (!step.tokens.some(t => t.id === k)) delete disp[k];
   const my = ++animId;
-  if (!plans.length) { drawTokens(o.sel); return; }
+  gMarks.style.opacity = ''; gMarks.classList.remove('appear');
+  if (!plans.length) { drawMarks(step.marks, o.selMark); drawTokens(o.sel); return; }
+  // Move along the old arrows while they fade, then a clean court, then the new arrows appear.
+  drawMarks(prevMarks.filter(m => m.pts), null);
   const dur = o.dur || 900, t0 = performance.now();
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const frame = now => {
@@ -110,7 +112,15 @@ function showStep(step, opt) {
     const e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
     for (const p of plans) disp[p.id] = p.path ? along(p.path, e) : { x: p.from.x + (p.to.x - p.from.x) * e, y: p.from.y + (p.to.y - p.from.y) * e };
     drawTokens(o.sel);
-    if (k < 1) requestAnimationFrame(frame);
+    gMarks.style.opacity = String(Math.max(0, 1 - k * 1.25));
+    if (k < 1) return requestAnimationFrame(frame);
+    gMarks.innerHTML = ''; gMarks.style.opacity = '';
+    if (!step.marks.length) return;
+    setTimeout(() => {
+      if (my !== animId) return;
+      drawMarks(step.marks, o.selMark);
+      gMarks.classList.remove('appear'); void gMarks.getBBox; gMarks.classList.add('appear');
+    }, reduce ? 0 : 450);
   };
   requestAnimationFrame(frame);
 }
@@ -386,7 +396,7 @@ function startCoach() {
   let sendT = null, lastSent = null;
   function payload() {
     const d = drill();
-    return { t: Date.now(), live: S.live, team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: playing ? 1100 : 700 };
+    return { t: Date.now(), live: S.live, team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: 1100 };
   }
   function teamPayload() {
     const t = S.team;
@@ -629,7 +639,7 @@ function startCoach() {
     d.steps.splice(S.step + 1, 0, next);
     S.step++; sel = selMark = null;
     changed(true);
-    toast('שלב חדש: השחקניות עברו לסוף החצים');
+    toast('שלב חדש: השחקניות זזו והמגרש נקי. סמן את המהלך הבא');
   }
   async function delStep() {
     const d = drill();
@@ -644,7 +654,7 @@ function startCoach() {
     playing = setInterval(() => {
       if (S.step >= drill().steps.length - 1) return stopPlay();
       S.step++; showStep(step(), { animate: true, dur: 1100 }); send(true); stepsBar();
-    }, 1600);
+    }, 3000);
     stepsBar();
   }
   function stopPlay() { clearInterval(playing); playing = null; save(); stepsBar(); send(); }

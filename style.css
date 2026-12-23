@@ -141,3 +141,7 @@ input[type=search] { margin-bottom: 8px; }
 .chips button.on span { color: #fff; }
 .favB { flex: none; width: 40px; min-height: 40px; padding: 0; font-size: 20px; color: #ffc21a; background: transparent; border: 0; display: inline-flex; align-items: center; justify-content: center; }
 .item .more { flex: none; width: 44px; padding: 0; font-size: 20px; }
+
+#gMarks.appear { animation: marksIn .5s ease-out; }
+@keyframes marksIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { #gMarks.appear { animation: none; } }

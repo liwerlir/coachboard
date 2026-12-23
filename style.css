@@ -158,3 +158,6 @@ body.full #quick { top: 50%; left: 4px; transform: translateY(-50%); flex-direct
 body.full #stage:has(> #quick) { padding-top: 0; padding-left: 58px; }
 /* bigger court: hide the long toolbars, keep the steps */
 body.big #catRow, body.big #toolRow, body.big #actRow, body.big #desc, body.big #under { display: none !important; }
+
+#quick button.fakeQ b { color: #ffc21a; font-weight: 800; }
+#quick button.fakeQ.on b { color: #fff; }

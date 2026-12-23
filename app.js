@@ -533,13 +533,22 @@ function startCoach() {
     const zl = { all: 'כל המגרש', ours: 'חצי עליון', theirs: 'חצי תחתון' };
     q.innerHTML = [['move', '✥', 'הזזה'], ['pen', '✎', 'עט'], ['erase', '⌫', 'מחק']].map(([id, ic, lb]) =>
       `<button data-q="${id}" class="${tool === id ? 'on' : ''}" aria-label="${lb}"><b>${ic}</b><span>${lb}</span></button>`).join('')
-      + `<button data-q="undo" aria-label="בטל"><b>↶</b><span>בטל</span></button>`
+      + `<button data-q="fakeq" class="fakeQ ${tool === 'vcut' || tool === 'fake' ? 'on' : ''}" aria-label="הטעיה"><b>ה</b><span>הטעיה</span></button><button data-q="undo" aria-label="בטל"><b>↶</b><span>בטל</span></button>`
       + (full ? `<button data-q="zoom" aria-label="זום"><b>⌕</b><span>${zl[zoomPart]}</span></button>` : '')
       + `<button data-q="big" class="${document.body.classList.contains('big') ? 'on' : ''}" aria-label="מגרש גדול"><b>${document.body.classList.contains('big') ? '⤡' : '⤢'}</b><span>${document.body.classList.contains('big') ? 'כלים' : 'מגרש גדול'}</span></button>`;
-    q.onclick = e => {
+    q.onclick = async e => {
       const b = e.target.closest('[data-q]'); if (!b) return;
       const k = b.dataset.q;
       if (k === 'undo') { restore(undo, redo); return; }
+      if (k === 'fakeq') {
+        const f = await dialog('הטעיה', '<p><b>עם כדור:</b> נוגעים בשחקנית ובוחרים זריקה, מסירה, ג׳אב…<br><b>בלי כדור:</b> מציירים ריצה עם שינוי כיוון.</p>', [{ label: 'עם כדור', value: 'fake', cls: 'pri' }, { label: 'בלי כדור', value: 'vcut', cls: 'pri' }, { label: 'ביטול', value: null }]);
+        if (!f) return;
+        tool = f; sel = selMark = null;
+        document.querySelectorAll('.tool').forEach(x => x.classList.toggle('on', x.dataset.tool === tool));
+        describe(); showStep(step(), {}); quickBar();
+        toast(f === 'fake' ? 'געי בשחקנית שעושה את ההטעיה' : 'צייר באצבע את הריצה עם שינוי הכיוון');
+        return;
+      }
       if (k === 'zoom') { zoomPart = { all: 'ours', ours: 'theirs', theirs: 'all' }[zoomPart]; applyView(); quickBar(); return; }
       if (k === 'big') { document.body.classList.toggle('big'); quickBar(); applyView(); return; }
       tool = k; sel = selMark = null;

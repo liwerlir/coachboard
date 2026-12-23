@@ -129,24 +129,38 @@ function trimEnd(pts, d) {
   return r;
 }
 
+// Point marks (placed by a tap): text, cone, order number.
+const POINT_MARKS = ['text', 'cone', 'num'];
+
 // One mark -> SVG string.
 function markSVG(m, L, extra) {
   const c = m.color || L.ink, ex = extra || '';
   const base = `fill="none" stroke="${c}" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"`;
   if (m.type === 'text') {
-    return `<text x="${m.x}" y="${m.y}" font-size="5" text-anchor="middle" fill="${c}" font-family="Rubik,sans-serif" font-weight="500" ${ex}>${esc(m.text)}</text>`;
+    return `<g ${ex}><rect x="${m.x - 14}" y="${m.y - 5}" width="28" height="7" fill="transparent"/><text x="${m.x}" y="${m.y}" font-size="5" text-anchor="middle" fill="${c}" font-family="Rubik,sans-serif" font-weight="500" paint-order="stroke" stroke="${L.floor}" stroke-width="1.2">${esc(m.text)}</text></g>`;
+  }
+  if (m.type === 'cone') {
+    const x = m.x, y = m.y;
+    return `<g ${ex}><circle cx="${x}" cy="${y}" r="4" fill="transparent"/><ellipse cx="${x}" cy="${y + 2.2}" rx="3" ry="0.9" fill="${m.color || '#ff6a00'}" opacity="0.55"/><path d="M${x - 2.2} ${y + 2.2} L${x} ${y - 3} L${x + 2.2} ${y + 2.2} Z" fill="${m.color || '#ff6a00'}" stroke="#7a2e00" stroke-width="0.3"/><path d="M${x - 1.2} ${y} H${x + 1.2}" stroke="#fff" stroke-width="0.6"/></g>`;
+  }
+  if (m.type === 'num') {
+    return `<g ${ex}><circle cx="${m.x}" cy="${m.y}" r="2.8" fill="${c}" stroke="${L.floor}" stroke-width="0.5"/><text x="${m.x}" y="${(m.y + 1.25).toFixed(2)}" font-size="3.6" text-anchor="middle" fill="${L.floor}" font-family="Rubik,sans-serif" font-weight="700">${esc(m.n)}</text></g>`;
   }
   const pts = m.pts;
   if (!pts || pts.length < 2) return '';
   const hit = `<path d="${smoothD(pts)}" stroke="transparent" stroke-width="5" fill="none"/>`;
+  const e = pts[pts.length - 1], [ux, uy] = dirAtEnd(pts);
+  const bar = (k, w, sw) => { const bx = e[0] - ux * k, by = e[1] - uy * k, px = -uy * w, py = ux * w; return `<line x1="${(bx + px).toFixed(2)}" y1="${(by + py).toFixed(2)}" x2="${(bx - px).toFixed(2)}" y2="${(by - py).toFixed(2)}" stroke="${c}" stroke-width="${sw || 0.8}" stroke-linecap="round"/>`; };
   let g = '';
   if (m.type === 'cut') g = `<path d="${smoothD(pts)}" ${base}/>` + head(pts, c);
   else if (m.type === 'pass') g = `<path d="${smoothD(pts)}" ${base} stroke-dasharray="2.2 1.8"/>` + head(pts, c);
   else if (m.type === 'pen') g = `<path d="${smoothD(pts)}" ${base}/>`;
-  else if (m.type === 'screen') {
-    const e = pts[pts.length - 1], [ux, uy] = dirAtEnd(pts), px = -uy * 3.2, py = ux * 3.2;
-    g = `<path d="${smoothD(pts)}" ${base}/><line x1="${(e[0] + px).toFixed(2)}" y1="${(e[1] + py).toFixed(2)}" x2="${(e[0] - px).toFixed(2)}" y2="${(e[1] - py).toFixed(2)}" stroke="${c}" stroke-width="1.1" stroke-linecap="round"/>`;
-  } else if (m.type === 'dribble') {
+  else if (m.type === 'zone') {
+    const zc = m.color || L.ui || c;
+    return `<g ${ex}><path d="${smoothD(pts)} Z" fill="${zc}" fill-opacity="0.22" stroke="${zc}" stroke-width="0.6" stroke-dasharray="1.6 1.2" stroke-linejoin="round"/></g>`;
+  }
+  else if (m.type === 'screen') g = `<path d="${smoothD(pts)}" ${base}/>` + bar(0, 3.2, 1.1);
+  else if (m.type === 'dribble') {
     const r = resample(pts, 1.6), L2 = pathLen(pts);
     const zig = [];
     let acc = 0;
@@ -163,13 +177,23 @@ function markSVG(m, L, extra) {
     const t = trimEnd(pts, 1.2), r = resample(t, 1);
     g = `<path d="${smoothD(offsetPts(r, 0.75))}" ${base}/><path d="${smoothD(offsetPts(r, -0.75))}" ${base}/>` + head(pts, c, 3.2);
   } else if (m.type === 'handoff') {
-    const e = pts[pts.length - 1], [ux, uy] = dirAtEnd(pts), px = -uy * 2.4, py = ux * 2.4;
-    let bars = '';
-    for (const k of [0, 1.4]) {
-      const bx = e[0] - ux * k, by = e[1] - uy * k;
-      bars += `<line x1="${(bx + px).toFixed(2)}" y1="${(by + py).toFixed(2)}" x2="${(bx - px).toFixed(2)}" y2="${(by - py).toFixed(2)}" stroke="${c}" stroke-width="0.8"/>`;
-    }
-    g = `<path d="${smoothD(pts)}" ${base}/>` + bars;
+    g = `<path d="${smoothD(pts)}" ${base}/>` + bar(0, 2.4) + bar(1.4, 2.4);
+  // ---- defence ----
+  } else if (m.type === 'guard') {
+    // tight guarding: line to the player, ends in a "hug" cup
+    const cx = e[0] - ux * 1.2, cy = e[1] - uy * 1.2, px = -uy * 2.6, py = ux * 2.6;
+    g = `<path d="${smoothD(trimEnd(pts, 1.2))}" ${base} stroke-width="1"/><path d="M${(cx + px).toFixed(2)} ${(cy + py).toFixed(2)} Q${(e[0] + ux * 1.6).toFixed(2)} ${(e[1] + uy * 1.6).toFixed(2)} ${(cx - px).toFixed(2)} ${(cy - py).toFixed(2)}" ${base} stroke-width="1.1"/>`;
+  } else if (m.type === 'help') {
+    g = `<path d="${smoothD(pts)}" ${base} stroke-width="0.9" stroke-dasharray="0.1 1.5"/>` + head(pts, c);
+  } else if (m.type === 'switch') {
+    const rev = pts.slice().reverse(), mid = pts[Math.floor(pts.length / 2)];
+    g = `<path d="${smoothD(pts)}" ${base}/>` + head(pts, c) + head(rev, c) +
+      `<circle cx="${mid[0].toFixed(2)}" cy="${mid[1].toFixed(2)}" r="2.3" fill="${L.floor}" stroke="${c}" stroke-width="0.5"/><text x="${mid[0].toFixed(2)}" y="${(mid[1] + 1.1).toFixed(2)}" font-size="3" text-anchor="middle" fill="${c}" font-family="Rubik,sans-serif" font-weight="700">ח</text>`;
+  } else if (m.type === 'double') {
+    g = `<path d="${smoothD(pts)}" ${base} stroke-width="1"/>` + head(pts, c) +
+      `<circle cx="${e[0].toFixed(2)}" cy="${e[1].toFixed(2)}" r="5.6" fill="none" stroke="${c}" stroke-width="0.6"/><circle cx="${e[0].toFixed(2)}" cy="${e[1].toFixed(2)}" r="6.8" fill="none" stroke="${c}" stroke-width="0.6"/>`;
+  } else if (m.type === 'closeout') {
+    g = `<path d="${smoothD(pts)}" ${base}/>` + head(pts, c) + bar(3.2, 1.6) + bar(4.6, 1.6) + bar(6, 1.6);
   }
   return `<g ${ex}>${hit}${g}</g>`;
 }
@@ -178,9 +202,10 @@ function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({
 
 // ---------- tools and legend (what every sign means in basketball) ----------
 const TOOLS = [
-  { id: 'move', label: 'הזזה', desc: 'גוררים שחקנית, יריבה או כדור למקום חדש. נגיעה בסימון בוחרת אותו.' },
+  { id: 'move', label: 'הזזה', desc: 'גוררים שחקנית, יריבה, כדור, קונוס או מספר. נגיעה בקו בוחרת אותו.' },
+  { id: 'erase', label: 'מחק', desc: 'נוגעים בסימון, בשחקנית או בכדור והם נמחקים.' },
   { id: 'o', label: 'שחקנית', desc: 'מוסיף שחקנית שלנו עם מספר עמדה: 1 רכזת, 2 קלעית, 3 פורוורד, 4 פאוור פורוורד, 5 סנטרית.' },
-  { id: 'x', label: 'הגנה', desc: 'מוסיף X: שחקנית הגנה של היריבה.' },
+  { id: 'x', label: 'יריבה', desc: 'מוסיף X: שחקנית של היריבה (שומרת עלינו).' },
   { id: 'ball', label: 'כדור', desc: 'שם את הכדור. יש כדור אחד בכל שלב, נגיעה מעבירה אותו.' },
   { id: 'cut', label: 'ריצה', desc: 'חץ רציף: תנועה בלי כדור (קאט). השחקנית רצה לאן שהחץ מצביע.' },
   { id: 'dribble', label: 'כדרור', desc: 'חץ זיגזג: כדרור. השחקנית מתקדמת עם הכדור לכיוון החץ.' },
@@ -188,28 +213,54 @@ const TOOLS = [
   { id: 'screen', label: 'חסימה', desc: 'קו שנגמר ב-T: חסימה (סקרין). השחקנית נעמדת יציב בסוף הקו וחוסמת את המגינה.' },
   { id: 'handoff', label: 'מיד ליד', desc: 'קו עם שני פסים בסוף: מסירה מיד ליד (הנד-אוף). מוסרות את הכדור קרוב, כמעט מגע.' },
   { id: 'shot', label: 'זריקה', desc: 'חץ כפול: זריקה לסל.' },
-  { id: 'pen', label: 'עט', desc: 'ציור חופשי: מסמנים אזור, מקיפים, כותבים ביד.' },
-  { id: 'text', label: 'טקסט', desc: 'נוגעים במגרש וכותבים מילה, למשל "מהר!" או "לחץ".' },
-  { id: 'erase', label: 'מחק', desc: 'נוגעים בסימון, בשחקנית או בכדור והם נמחקים.' }
+  { id: 'guard', label: 'צמודה', desc: 'קו שנגמר בחיבוק: שמירה צמודה. נצמדים לשחקנית ולא נותנים לה לקבל כדור.' },
+  { id: 'help', label: 'עזרה', desc: 'חץ מנוקד: הגנת עזרה. עוזבים לרגע את השחקנית שלך וסוגרים את הדרך לסל.' },
+  { id: 'switch', label: 'החלפה', desc: 'חץ דו-כיווני עם ח: החלפה. שתי מגינות מתחלפות בשחקניות שהן שומרות.' },
+  { id: 'double', label: 'דאבל', desc: 'חץ שנגמר בעיגול כפול: דאבל-טים. שתיים סוגרות יחד על מי שמחזיקה בכדור.' },
+  { id: 'closeout', label: 'קלוז-אאוט', desc: 'חץ עם שלושה פסים: קלוז-אאוט. רצים לשחקנית עם הכדור ובסוף צעדים קטנים, יד למעלה.' },
+  { id: 'cone', label: 'קונוס', desc: 'מניחים קונוס על המגרש: נקודה לתרגיל, לפנייה או לעצירה.' },
+  { id: 'zone', label: 'אזור', desc: 'מקיפים אזור באצבע והוא נצבע: אזור אחריות, אזור לזריקה או מקום לעמוד בו.' },
+  { id: 'num', label: 'סדר', desc: 'מספרים לפי הסדר: 1, 2, 3... כדי להראות מה קורה קודם.' },
+  { id: 'pen', label: 'עט', desc: 'ציור חופשי: מקיפים, מסמנים, כותבים ביד.' },
+  { id: 'text', label: 'טקסט', desc: 'נוגעים במגרש וכותבים מילה, למשל "מהר!" או "לחץ".' }
+];
+const GROUPS = [
+  { id: 'people', label: 'שחקניות', tools: ['o', 'x', 'ball'] },
+  { id: 'attack', label: 'התקפה', tools: ['cut', 'dribble', 'pass', 'screen', 'handoff', 'shot'] },
+  { id: 'defence', label: 'הגנה', tools: ['guard', 'help', 'switch', 'double', 'closeout'] },
+  { id: 'extra', label: 'עוד', tools: ['cone', 'zone', 'num', 'pen', 'text'] }
 ];
 const LEGEND = [
+  { g: 'על המגרש' },
   { k: 'o', t: 'שחקנית שלנו', d: 'המספר הוא העמדה: 1 רכזת, 2 קלעית, 3 פורוורד, 4 פאוור, 5 סנטרית' },
-  { k: 'x', t: 'שחקנית הגנה', d: 'X היא יריבה ששומרת' },
+  { k: 'x', t: 'יריבה', d: 'X היא שחקנית של הקבוצה השנייה' },
   { k: 'ball', t: 'כדור', d: 'אצל מי הכדור עכשיו' },
+  { g: 'התקפה' },
   { k: 'cut', t: 'ריצה בלי כדור', d: 'חץ רציף: רצים לאן שהחץ מראה' },
   { k: 'dribble', t: 'כדרור', d: 'חץ זיגזג: מתקדמים עם הכדור' },
   { k: 'pass', t: 'מסירה', d: 'חץ מקווקו: הכדור עובר' },
   { k: 'screen', t: 'חסימה', d: 'קו עם T: עומדים יציב וחוסמים' },
   { k: 'handoff', t: 'מיד ליד', d: 'שני פסים: מוסרים מקרוב' },
-  { k: 'shot', t: 'זריקה', d: 'חץ כפול: זורקים לסל' }
+  { k: 'shot', t: 'זריקה', d: 'חץ כפול: זורקים לסל' },
+  { g: 'הגנה' },
+  { k: 'guard', t: 'שמירה צמודה', d: 'קו עם חיבוק: נצמדים ולא נותנים לקבל' },
+  { k: 'help', t: 'עזרה', d: 'חץ מנוקד: סוגרים את הדרך לסל' },
+  { k: 'switch', t: 'החלפה', d: 'חץ לשני הכיוונים: מתחלפות בשמירה' },
+  { k: 'double', t: 'דאבל-טים', d: 'עיגול כפול: שתיים על מי שמחזיקה בכדור' },
+  { k: 'closeout', t: 'קלוז-אאוט', d: 'שלושה פסים: רצים ובסוף צעדים קטנים, יד למעלה' },
+  { g: 'עוד סימונים' },
+  { k: 'cone', t: 'קונוס', d: 'נקודה בתרגיל' },
+  { k: 'zone', t: 'אזור צבוע', d: 'האזור שלך או אזור לזריקה' },
+  { k: 'num', t: 'מספר בעיגול', d: 'הסדר: מה קורה קודם' }
 ];
 
 // Small icon for a tool or legend row (drawn on a 30x20 box).
 function iconSVG(k, L) {
   const c = L ? L.ink : 'currentColor';
-  const fakeL = { ink: c };
+  const fakeL = { ink: c, floor: L ? L.floor : 'transparent' };
   const P = { pts: [[3, 15], [12, 9], [27, 5]] };
   const tok = (inner) => `<svg viewBox="0 0 30 20" aria-hidden="true">${inner}</svg>`;
+  const thick = s => s.replace(/stroke-width="0\.[5-9]"/g, 'stroke-width="1.5"').replace(/stroke-width="1(\.1)?"/g, 'stroke-width="2"');
   switch (k) {
     case 'move': return tok(`<path d="M15 3v14M8 10h14M15 3l-2.5 2.5M15 3l2.5 2.5M15 17l-2.5-2.5M15 17l2.5-2.5M8 10l2.5-2.5M8 10l2.5 2.5M22 10l-2.5-2.5M22 10l-2.5 2.5" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linecap="round"/>`);
     case 'o': return tok(`<circle cx="15" cy="10" r="7" fill="${L ? L.oFill : 'none'}" stroke="${L ? L.oStroke : 'currentColor'}" stroke-width="1.4"/><text x="15" y="13.6" font-size="10" text-anchor="middle" fill="${L ? L.oText : 'currentColor'}" font-family="Rubik,sans-serif" font-weight="700">1</text>`);
@@ -217,17 +268,30 @@ function iconSVG(k, L) {
     case 'ball': return tok(ballSVG(15, 10, 2.4));
     case 'text': return tok(`<text x="15" y="15" font-size="14" text-anchor="middle" fill="currentColor" font-family="Rubik,sans-serif" font-weight="700">א</text>`);
     case 'erase': return tok(`<path d="M9 15l-3-3 8-8 7 7-5 4z M6 17h18" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>`);
-    default: {
-      const m = { type: k, pts: P.pts.map(p => p.slice()) };
-      const svg = markSVG(m, fakeL).replace(/stroke-width="0.8"/g, 'stroke-width="1.5"').replace(/stroke-width="1.1"/g, 'stroke-width="2"');
-      return tok(svg);
-    }
+    case 'cone': return tok(`<g transform="translate(15 10) scale(2) translate(-15 -10)">${markSVG({ type: 'cone', x: 15, y: 9.5 }, fakeL)}</g>`);
+    case 'num': return tok(`<g transform="translate(15 10) scale(2.2) translate(-15 -10)">${markSVG({ type: 'num', x: 15, y: 10, n: 1, color: L ? L.ink : '#888' }, { ink: c, floor: L ? L.floor : '#fff' })}</g>`);
+    case 'zone': return tok(`<path d="M5 12 C5 4 25 3 25 10 C25 17 8 18 5 12Z" fill="${c}" fill-opacity="0.25" stroke="${c}" stroke-width="1.2" stroke-dasharray="2.5 2"/>`);
+    case 'double': return tok(thick(markSVG({ type: 'double', pts: [[3, 15], [12, 11], [20, 8]] }, fakeL)).replace(/r="5.6"/, 'r="3.6"').replace(/r="6.8"/, 'r="5.4"').replace(/stroke-width="1.5"\/><circle/g, 'stroke-width="1"/><circle'));
+    default: return tok(thick(markSVG({ type: k, pts: P.pts.map(p => p.slice()) }, fakeL)));
   }
 }
 function ballSVG(x, y, s) {
   const k = s || 1;
-  return `<g transform="translate(${x} ${y}) scale(${k})"><circle r="2.3" fill="#e8742c" stroke="#5a2708" stroke-width="0.35"/><path d="M-2.3 0H2.3M0 -2.3V2.3M-1.6 -1.6Q0 0 -1.6 1.6M1.6 -1.6Q0 0 1.6 1.6" stroke="#5a2708" stroke-width="0.3" fill="none"/></g>`;
+  return `<g transform="translate(${x} ${y}) scale(${k})"><circle r="2.3" fill="#e8742c" stroke="#5a2708" stroke-width="0.35"/><path d="M-2.3 0H2.3M0 -2.3V2.3M-1.6 -1.6Q0 0 -1.6 1.6M1.6 -1.6Q0 0 1.6 1.6" stroke="#5a2708" stroke-width="0.3" fill="none"/><circle cx="-0.8" cy="-0.9" r="0.7" fill="#fff" opacity="0.35"/></g>`;
 }
+
+// ---------- the girls' own markers ----------
+const SHAPES = {
+  circle: { name: 'עיגול', d: 'M0 -4.4A4.4 4.4 0 1 1 0 4.4A4.4 4.4 0 1 1 0 -4.4Z' },
+  star: { name: 'כוכב', d: (() => { let d = ''; for (let i = 0; i < 10; i++) { const r = i % 2 ? 2.7 : 5.6, a = -Math.PI / 2 + i * Math.PI / 5; d += (i ? 'L' : 'M') + (r * Math.cos(a)).toFixed(2) + ' ' + (r * Math.sin(a) + 0.4).toFixed(2); } return d + 'Z'; })() },
+  heart: { name: 'לב', d: 'M0 4.8C-1.5 3.6 -5.2 1.3 -5.2 -1.6A2.7 2.7 0 0 1 0 -2.9A2.7 2.7 0 0 1 5.2 -1.6C5.2 1.3 1.5 3.6 0 4.8Z' },
+  shield: { name: 'מגן', d: 'M0 -4.9L4.4 -3.3V0.3C4.4 3 2.2 4.4 0 5.2C-2.2 4.4 -4.4 3 -4.4 0.3V-3.3Z' },
+  diamond: { name: 'יהלום', d: 'M0 -5.4L5 0L0 5.4L-5 0Z' },
+  hex: { name: 'משושה', d: 'M0 -4.9L4.3 -2.45V2.45L0 4.9L-4.3 2.45V-2.45Z' },
+  bolt: { name: 'ברק', d: 'M1.4 -5.4L-3.8 0.8H-0.6L-1.6 5.4L3.8 -0.9H0.6Z' },
+  crown: { name: 'כתר', d: 'M-5 3.6V-3L-2.5 -0.6L0 -4.4L2.5 -0.6L5 -3V3.6Z' }
+};
+const FUN_COLORS = ['#c8102e', '#ff7a1a', '#ffc21a', '#16a34a', '#06b6d4', '#2563eb', '#9333ea', '#ec4899', '#111111'];
 
 // ---------- sample drills ----------
 function uid() { return Math.random().toString(36).slice(2, 9); }
@@ -291,4 +355,4 @@ function sampleDrills() {
   ];
 }
 
-window.Court = { LOOKS, courtSVG, markSVG, TOOLS, LEGEND, iconSVG, ballSVG, sampleDrills, uid, esc, resample, smoothD, pathLen };
+window.Court = { POINT_MARKS, GROUPS, SHAPES, FUN_COLORS, LOOKS, courtSVG, markSVG, TOOLS, LEGEND, iconSVG, ballSVG, sampleDrills, uid, esc, resample, smoothD, pathLen };

@@ -1,10 +1,10 @@
 // Coach board: the coach's side (plan, draw, broadcast) and the girls' side (watch, legend, ask).
 'use strict';
 {
-const { LOOKS, courtSVG, markSVG, TOOLS, LEGEND, iconSVG, ballSVG, sampleDrills, uid, esc, resample } = window.Court;
+const { LOOKS, courtSVG, markSVG, TOOLS, LEGEND, GROUPS, SHAPES, FUN_COLORS, POINT_MARKS, iconSVG, ballSVG, sampleDrills, uid, esc, resample } = window.Court;
 const $ = id => document.getElementById(id);
 const svg = $('board'), gCourt = $('gCourt'), gMarks = $('gMarks'), gDraft = $('gDraft'), gTokens = $('gTokens'), gPins = $('gPins');
-const LINE_TOOLS = ['cut', 'dribble', 'pass', 'screen', 'handoff', 'shot', 'pen'];
+const LINE_TOOLS = ['cut', 'dribble', 'pass', 'screen', 'handoff', 'shot', 'pen', 'zone', 'guard', 'help', 'switch', 'double', 'closeout'];
 const COLORS = [null, '#d6262b', '#1d4ed8', '#ffd23f', '#16a34a', '#111111', '#ffffff'];
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -16,6 +16,10 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // ---------- shared drawing ----------
 let lookId = null, L = LOOKS.club, fullCourt = false;
 const disp = {};          // displayed token positions (for smooth motion)
+// The team: roster, who plays which position, the girls' own markers, star of practice.
+let TEAM = null, ME_RID = null;
+const girlOf = n => { const rid = TEAM && TEAM.lineup && TEAM.lineup[n]; return rid ? (TEAM.roster || []).find(g => g.id === rid) || null : null; };
+const myGirl = () => ME_RID && TEAM ? (TEAM.roster || []).find(g => g.id === ME_RID) || null : null;
 let shownTokens = [], shownMarks = [], animId = 0;
 
 function setLook(id, full) {
@@ -29,13 +33,28 @@ function setLook(id, full) {
   document.querySelector('meta[name=theme-color]').setAttribute('content', L.ui);
 }
 function tokenSVG(t, pos, sel) {
-  const x = pos.x.toFixed(2), y = pos.y.toFixed(2), ring = sel ? `<circle cx="${x}" cy="${y}" r="6" fill="none" stroke="${L.ink}" stroke-width="0.6" stroke-dasharray="1.4 1"/>` : '';
-  if (t.type === 'ball') return `<g data-tid="${t.id}">${ring}<circle cx="${x}" cy="${y}" r="4" fill="transparent"/>${ballSVG(pos.x, pos.y)}</g>`;
-  if (t.type === 'x') return `<g data-tid="${t.id}">${ring}<circle cx="${x}" cy="${y}" r="4.8" fill="transparent"/>
-    <path d="M${pos.x - 3} ${pos.y - 3}L${pos.x + 3} ${pos.y + 3}M${pos.x + 3} ${pos.y - 3}L${pos.x - 3} ${pos.y + 3}" stroke="${L.x}" stroke-width="1.3" stroke-linecap="round"/>
+  const x = pos.x.toFixed(2), y = pos.y.toFixed(2), ring = sel ? `<circle cx="${x}" cy="${y}" r="6.4" fill="none" stroke="${L.ink}" stroke-width="0.6" stroke-dasharray="1.4 1"/>` : '';
+  const shadow = `<ellipse cx="${x}" cy="${(pos.y + 4).toFixed(2)}" rx="3.8" ry="1.1" fill="#000" opacity="0.18"/>`;
+  if (t.type === 'ball') return `<g data-tid="${t.id}">${ring}<circle cx="${x}" cy="${y}" r="4" fill="transparent"/><ellipse cx="${x}" cy="${(pos.y + 2.3).toFixed(2)}" rx="2" ry="0.6" fill="#000" opacity="0.2"/>${ballSVG(pos.x, pos.y)}</g>`;
+  if (t.type === 'x') return `<g data-tid="${t.id}">${ring}${shadow}<circle cx="${x}" cy="${y}" r="4.8" fill="transparent"/>
+    <path d="M${pos.x - 3} ${pos.y - 3}L${pos.x + 3} ${pos.y + 3}M${pos.x + 3} ${pos.y - 3}L${pos.x - 3} ${pos.y + 3}" stroke="${L.x}" stroke-width="1.4" stroke-linecap="round"/>
     <text x="${pos.x + 4.2}" y="${pos.y + 5}" font-size="3.3" fill="${L.x}" font-family="Rubik,sans-serif" font-weight="700">${t.n || ''}</text></g>`;
-  return `<g data-tid="${t.id}">${ring}<circle cx="${x}" cy="${y}" r="4.2" fill="${L.oFill}" stroke="${L.oStroke}" stroke-width="0.8"/>
-    <text x="${x}" y="${(pos.y + 1.75).toFixed(2)}" font-size="4.8" text-anchor="middle" fill="${L.oText}" font-family="Rubik,sans-serif" font-weight="700">${esc(t.n)}</text></g>`;
+  const girl = girlOf(t.n), rid = girl && girl.id;
+  const style = TEAM && TEAM.fun && rid && TEAM.styles && TEAM.styles[rid];
+  const shape = style && SHAPES[style.shape] ? SHAPES[style.shape] : SHAPES.circle;
+  const fill = style && /^#[0-9a-f]{6}$/i.test(style.color) ? style.color : L.oFill;
+  const txt = style ? (style.color === '#ffc21a' ? '#111' : '#fff') : L.oText;
+  const stroke = style ? '#ffffff' : L.oStroke;
+  const me = girl && rid === ME_RID;
+  const mg = myGirl(), benchMe = !me && mg && !Object.values((TEAM && TEAM.lineup) || {}).includes(ME_RID) && +mg.pos === +t.n;
+  let extra = '';
+  if (me) extra += `<circle cx="${x}" cy="${y}" r="6.5" fill="none" stroke="${L.ui}" stroke-width="0.9"><animate attributeName="r" values="6;8.5;6" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="1;0.3;1" dur="1.6s" repeatCount="indefinite"/></circle>
+    <g><rect x="${(pos.x - 4).toFixed(2)}" y="${(pos.y - 11.6).toFixed(2)}" width="8" height="4.6" rx="2.3" fill="${L.ui}"/><text x="${x}" y="${(pos.y - 8.2).toFixed(2)}" font-size="3.4" text-anchor="middle" fill="#fff" font-family="Rubik,sans-serif" font-weight="700">את</text></g>`;
+  if (benchMe) extra += `<circle cx="${x}" cy="${y}" r="6.6" fill="none" stroke="${L.ui}" stroke-width="0.7" stroke-dasharray="1.2 1"/>`;
+  if (TEAM && TEAM.star && rid && TEAM.star.rid === rid) extra += `<path transform="translate(${(pos.x + 4.2).toFixed(2)} ${(pos.y - 4.2).toFixed(2)}) scale(0.42)" d="${SHAPES.star.d}" fill="#ffc21a" stroke="#7a5200" stroke-width="0.8"/>`;
+  const name = TEAM && TEAM.names && girl ? `<text x="${x}" y="${(pos.y + 8.4).toFixed(2)}" font-size="3.6" text-anchor="middle" fill="${L.ink}" font-family="Rubik,sans-serif" font-weight="500" paint-order="stroke" stroke="${L.floor}" stroke-width="0.9">${esc(girl.name)}</text>` : '';
+  return `<g data-tid="${t.id}">${ring}${shadow}<path transform="translate(${x} ${y})${style ? '' : ' scale(0.95)'}" d="${shape.d}" fill="${fill}" stroke="${stroke}" stroke-width="0.8" stroke-linejoin="round"/>
+    <text x="${x}" y="${(pos.y + 1.75).toFixed(2)}" font-size="${style && style.shape === 'star' ? 3.8 : 4.6}" text-anchor="middle" fill="${txt}" font-family="Rubik,sans-serif" font-weight="700">${esc(t.n)}</text>${name}${extra}</g>`;
 }
 function drawTokens(sel) {
   // ball last so it sits on top of the player holding it
@@ -135,7 +154,23 @@ async function ask(title, text, value, multiline) {
 }
 const confirmDlg = (title, text, yes) => dialog(title, `<p>${esc(text)}</p>`, [{ label: yes || 'כן', value: true, cls: 'pri' }, { label: 'ביטול', value: false }]);
 function legendHTML() {
-  return `<div class="leg">${LEGEND.map(r => `<div class="ic" style="background:${L.floor};color:${L.ink}">${iconSVG(r.k, L)}</div><div><b>${esc(r.t)}</b><small>${esc(r.d)}</small></div>`).join('')}</div>`;
+  return `<div class="leg">${LEGEND.map(r => r.g ? `<div class="legG">${esc(r.g)}</div>` : `<div class="ic" style="background:${L.floor};color:${L.ink}">${iconSVG(r.k, L)}</div><div><b>${esc(r.t)}</b><small>${esc(r.d)}</small></div>`).join('')}</div>`;
+}
+// A girl's own marker, drawn big for the picker.
+function markerPreview(style, n, size) {
+  const sh = SHAPES[style.shape] || SHAPES.circle, txt = style.color === '#ffc21a' ? '#111' : '#fff';
+  return `<svg viewBox="-7 -7 14 14" width="${size || 64}" height="${size || 64}" aria-hidden="true"><path d="${sh.d}" fill="${style.color}" stroke="#fff" stroke-width="0.7" stroke-linejoin="round"/><text y="1.7" font-size="${style.shape === 'star' ? 3.8 : 4.6}" text-anchor="middle" fill="${txt}" font-family="Rubik,sans-serif" font-weight="700">${esc(n)}</text></svg>`;
+}
+function confetti(title, sub) {
+  const box = document.createElement('div');
+  box.className = 'party';
+  let bits = '';
+  for (let i = 0; i < 70; i++) bits += `<i style="left:${Math.random() * 100}%;background:${FUN_COLORS[i % FUN_COLORS.length]};animation-delay:${(Math.random() * 1.2).toFixed(2)}s;animation-duration:${(2.2 + Math.random() * 1.6).toFixed(2)}s;transform:rotate(${Math.round(Math.random() * 360)}deg)"></i>`;
+  box.innerHTML = `${bits}<div class="partyCard"><svg viewBox="-7 -7 14 14" width="90" height="90"><path d="${SHAPES.star.d}" fill="#ffc21a" stroke="#7a5200" stroke-width="0.5"/></svg><h2></h2><p></p><button class="pri">תודה!</button></div>`;
+  box.querySelector('h2').textContent = title; box.querySelector('p').textContent = sub;
+  box.querySelector('button').onclick = () => box.remove();
+  document.body.appendChild(box);
+  try { navigator.vibrate && navigator.vibrate([80, 60, 160]); } catch (e) {}
 }
 
 // =====================================================================
@@ -146,30 +181,51 @@ function startPlayer(room, keyStr) {
   setLook('club');
   let me = store.get('cb.me', null);
   if (!me) { me = { id: uid() + uid(), name: '' }; store.set('cb.me', me); }
+  if (!me.style) me.style = { shape: 'star', color: FUN_COLORS[Math.floor(Math.random() * 8)] };
   let myQs = store.get('cb.myq.' + room, []);
-  let board = null, lastT = 0, link = null, up = 0, asking = false, pubKey = null;
+  let board = null, lastT = 0, link = null, up = 0, asking = false, pubKey = null, joined = false, rosterKey = null;
+  const pending = [];
 
   const top = $('top'), bottom = $('bottom'), under = $('under');
+  const team = () => (board && board.team) || null;
   function header() {
-    top.innerHTML = `<div class="title"><b>${esc(board ? board.title : 'הפועל כפר האורנים')}</b><small>${board && board.sn > 1 ? 'שלב ' + (board.si + 1) + ' מתוך ' + board.sn : 'לוח המאמן'}</small></div>
+    if (!joined) return;
+    const g = myGirl();
+    top.innerHTML = `<div class="title"><b>${esc(board ? board.title : 'הפועל כפר האורנים')}</b><small>${board && board.sn > 1 ? 'שלב ' + (board.si + 1) + ' מתוך ' + board.sn : 'לוח המאמן'}${g ? ' · ' + esc(g.name) + ' #' + esc(g.num) : ''}</small></div>
       <span class="chip"><span class="dot ${up ? 'ok' : ''}"></span>${up ? 'מחוברת' : 'מתחברת…'}</span>`;
   }
   function footer() {
-    const open = myQs.filter(q => !q.done).length;
+    if (!joined) return;
+    const open = myQs.filter(q => !q.done).length, t = team();
     bottom.innerHTML = (asking ? `<div class="hint">געי במקום על המגרש שלא ברור לך</div>` : '') +
       `<div class="bar">${board && board.legend ? '<button id="pLeg">מקרא</button>' : ''}
+      ${t && t.fun && me.rid ? '<button id="pStyle">העיצוב שלי</button>' : ''}
       <button id="pAsk" class="${asking ? 'on' : 'pri'}">${asking ? 'ביטול' : 'יש לי שאלה'}</button>
       ${myQs.length ? `<button id="pMine">השאלות שלי${open ? ' <span class="badge">' + open + '</span>' : ''}</button>` : ''}</div>`;
     if ($('pLeg')) $('pLeg').onclick = () => openSheet('מקרא: מה כל סימון אומר', b => { b.innerHTML = legendHTML(); });
+    if ($('pStyle')) $('pStyle').onclick = () => openSheet('העיצוב שלי', styleSheet);
     $('pAsk').onclick = () => { asking = !asking; footer(); };
     if ($('pMine')) $('pMine').onclick = () => openSheet('השאלות שלי', mineSheet);
+  }
+  function styleSheet(b) {
+    const g = myGirl(), n = g ? g.pos || g.num : 1;
+    b.innerHTML = `<div class="stylePrev">${markerPreview(me.style, n, 96)}<p>ככה כולן יראו אותך על המגרש</p></div>
+      <div class="sec">צורה</div><div class="shapes">${Object.entries(SHAPES).map(([k, s]) => `<button data-sh="${k}" class="${me.style.shape === k ? 'on' : ''}">${markerPreview({ shape: k, color: me.style.color }, n, 40)}<span>${esc(s.name)}</span></button>`).join('')}</div>
+      <div class="sec">צבע</div><div class="colors">${FUN_COLORS.map(c => `<button data-co="${c}" class="${me.style.color === c ? 'on' : ''}" aria-label="צבע"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>`;
+    b.querySelectorAll('[data-sh]').forEach(el => el.onclick = () => { me.style.shape = el.dataset.sh; store.set('cb.me', me); hello(); refreshSheet(); });
+    b.querySelectorAll('[data-co]').forEach(el => el.onclick = () => { me.style.color = el.dataset.co; store.set('cb.me', me); hello(); refreshSheet(); });
   }
   function mineSheet(b) {
     b.innerHTML = myQs.length ? myQs.slice().reverse().map(q => `<div class="q ${q.done ? 'done' : ''}"><div>${esc(q.text)}</div><div class="meta">${esc(q.where || '')} · ${q.done ? 'המאמן סימן שטופל' : 'נשלחה למאמן'}</div>${q.reply ? `<div class="rep">המאמן: ${esc(q.reply)}</div>` : ''}</div>`).join('') : '<p class="wait">עוד לא שאלת כלום</p>';
   }
   function body() {
+    if (!joined) return;
+    const t = team(), star = t && t.star && (t.roster || []).find(g => g.id === t.star.rid);
     under.innerHTML = !board ? '<div class="wait">מחכה למאמן…</div>' :
-      (!board.live ? '<div class="wait">המאמן מכין משהו, עוד רגע זה יופיע</div>' : '') + (board.notes ? `<div class="notes">${esc(board.notes)}</div>` : '');
+      (!board.live ? '<div class="wait">המאמן מכין משהו, עוד רגע זה יופיע</div>' : '') +
+      (star ? `<div class="starLine">כוכבת האימון: <b></b></div>` : '') +
+      (board.notes ? `<div class="notes">${esc(board.notes)}</div>` : '');
+    if (star) under.querySelector('.starLine b').textContent = star.name;
     gPins.innerHTML = myQs.filter(q => q.x != null && board && q.where === board.title).map(q => pinSVG(q, true)).join('');
   }
   async function sendQ(x, y) {
@@ -185,23 +241,36 @@ function startPlayer(room, keyStr) {
     if (!asking) return;
     const [x, y] = toBoard(e); sendQ(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
   });
+  function celebrate() {
+    const t = team();
+    if (!t || !t.star || !joined) return;
+    const seen = store.get('cb.star.' + room, 0);
+    if (seen >= t.star.t) return;
+    store.set('cb.star.' + room, t.star.t);
+    const g = (t.roster || []).find(x => x.id === t.star.rid);
+    if (!g) return;
+    if (g.id === me.rid) confetti('את כוכבת האימון!', 'המאמן בחר בך היום. כל הכבוד!');
+    else toast('כוכבת האימון: ' + g.name);
+  }
 
   async function onMsg(sub, text) {
+    if (!pubKey) { pending.push([sub, text]); return; }
     if (sub === 'board') {
       if (!text) return;
       let m; try { m = JSON.parse(text); } catch (e) { return; }
-      if (!pubKey || !(await Net.Keys.verify(pubKey, m.p, m.s))) return;
+      if (!(await Net.Keys.verify(pubKey, m.p, m.s))) return;
       const b = JSON.parse(m.p);
       if (b.t <= lastT) return;
       lastT = b.t;
       const first = !board, changedDrill = board && (board.title !== b.title || board.court !== b.court);
-      board = b; setLook(b.look, b.court === 'full');
+      board = b; TEAM = b.team || null; setLook(b.look, b.court === 'full');
       showStep(b.step, { animate: !first && !changedDrill, dur: b.dur || 900 });
-      header(); footer(); body();
+      if (!joined) { const k = JSON.stringify((b.team && b.team.roster) || []); if (k !== rosterKey) { rosterKey = k; joinScreen(); } return; }
+      header(); footer(); body(); refreshSheet(); celebrate();
     } else if (sub.startsWith('qa/')) {
       if (!text) return;
       let m; try { m = JSON.parse(text); } catch (e) { return; }
-      if (!pubKey || !(await Net.Keys.verify(pubKey, m.p, m.s))) return;
+      if (!(await Net.Keys.verify(pubKey, m.p, m.s))) return;
       const a = JSON.parse(m.p), q = myQs.find(q => q.id === a.id);
       if (!q) return;
       const isNew = (a.reply && a.reply !== q.reply) || (a.done && !q.done);
@@ -210,34 +279,48 @@ function startPlayer(room, keyStr) {
       if (isNew) toast(a.reply ? 'המאמן ענה: ' + a.reply : 'המאמן סימן שהשאלה טופלה');
     }
   }
-  function connect() {
-    header(); footer(); body();
-    link = Net.Link(room, {
-      subs: ['board', 'qa/+'], onMsg,
-      will: { topic: 'who/' + me.id, payload: '' },
-      onStatus: n => { up = n; header(); },
-      onConnect: () => hello()
-    });
-    setInterval(hello, 25000);
-    addEventListener('pagehide', () => link && link.pub('who/' + me.id, '', true));
+  function hello() {
+    if (!joined) return;
+    link && link.pub('who/' + me.id, JSON.stringify({ name: me.name, rid: me.rid || null, style: me.style, t: Date.now() }), true);
   }
-  function hello() { link && link.pub('who/' + me.id, JSON.stringify({ name: me.name, t: Date.now() }), true); }
+  // Listen from the start, so the team list is there for the join screen.
+  link = Net.Link(room, {
+    subs: ['board', 'qa/+'], onMsg,
+    will: { topic: 'who/' + me.id, payload: '' },
+    onStatus: n => { up = n; header(); },
+    onConnect: () => hello()
+  });
+  setInterval(hello, 25000);
+  addEventListener('pagehide', () => link && joined && link.pub('who/' + me.id, '', true));
 
+  function enter() {
+    joined = true; ME_RID = me.rid || null; store.set('cb.me', me);
+    $('stage').hidden = false; under.innerHTML = '';
+    if (board) showStep(board.step, {});
+    header(); footer(); body(); hello(); celebrate();
+  }
   function joinScreen() {
+    if (joined) return;
     $('stage').hidden = true;
     top.innerHTML = ''; bottom.innerHTML = '';
-    under.innerHTML = `<form class="join" id="joinF"><div class="crest">הכ"א</div><h1>לוח המאמן</h1><p>הפועל כפר האורנים. כתבי את השם שלך ותראי כל מה שהמאמן מסמן, בזמן אמת.</p>
-      <input id="nm" maxlength="24" autocomplete="given-name" placeholder="השם שלך" value="${esc(me.name)}"><div id="nmErr" style="color:#ff7b7b;font-size:14px"></div><button class="pri">כניסה</button></form>`;
+    const roster = ((team() && team().roster) || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
+    under.innerHTML = `<form class="join" id="joinF"><div class="crest">הכ"א</div><h1>לוח המאמן</h1>
+      <p>${roster.length ? 'הפועל כפר האורנים. מי את? געי בשם שלך.' : 'הפועל כפר האורנים. כתבי את השם שלך ותראי כל מה שהמאמן מסמן, בזמן אמת.'}</p>
+      ${roster.length ? `<div class="roster">${roster.map(g => `<button type="button" data-rid="${esc(g.id)}" class="${me.rid === g.id ? 'on' : ''}"><b>${esc(g.num)}</b>${esc(g.name)}</button>`).join('')}</div><p class="small">לא ברשימה?</p>` : ''}
+      <input id="nm" maxlength="24" autocomplete="given-name" placeholder="השם שלך" value="${roster.length ? '' : esc(me.name)}"><div id="nmErr" style="color:#ff7b7b;font-size:14px"></div><button class="pri">כניסה</button>
+      ${!board ? '<p class="small">מתחברת ללוח…</p>' : ''}</form>`;
+    under.querySelectorAll('[data-rid]').forEach(el => el.onclick = () => {
+      const g = roster.find(x => x.id === el.dataset.rid);
+      me.rid = g.id; me.name = g.name; enter();
+    });
     $('joinF').onsubmit = e => {
       e.preventDefault();
       const n = $('nm').value.trim();
-      if (!n) { $('nmErr').textContent = 'צריך לכתוב שם'; return; }
-      me.name = n; store.set('cb.me', me);
-      $('stage').hidden = false; under.innerHTML = '';
-      connect();
+      if (!n) { $('nmErr').textContent = roster.length ? 'געי בשם שלך למעלה או כתבי אותו' : 'צריך לכתוב שם'; return; }
+      me.name = n; me.rid = null; enter();
     };
   }
-  Net.Keys.importPub(keyStr).then(k => { pubKey = k; }, () => toast('הקישור לא תקין, בקשי מהמאמן קישור חדש'));
+  Net.Keys.importPub(keyStr).then(k => { pubKey = k; pending.splice(0).forEach(([s, t]) => onMsg(s, t)); }, () => toast('הקישור לא תקין, בקשי מהמאמן קישור חדש'));
   joinScreen();
 }
 
@@ -252,6 +335,9 @@ function startCoach() {
     S = { drills: d, cur: d[0].id, step: 0, look: 'club', live: false, legend: true, room: Net.newRoom(), color: null };
   }
   S.live = false;   // every time the app opens, nothing is shown to the girls until the coach says so
+  if (!S.team) S.team = { roster: [], lineup: {}, styles: {}, fun: false, names: true, star: null };
+  TEAM = S.team;
+  let group = 'people';
   let tool = 'move', sel = null, selMark = null, undo = [], redo = [], playing = null, link = null, up = 0, keys = null;
   const girls = {}, questions = {};
   const save = () => store.set('cb.state', S);
@@ -275,7 +361,11 @@ function startCoach() {
   let sendT = null, lastSent = null;
   function payload() {
     const d = drill();
-    return { t: Date.now(), live: S.live, look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: playing ? 1100 : 700 };
+    return { t: Date.now(), live: S.live, team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: playing ? 1100 : 700 };
+  }
+  function teamPayload() {
+    const t = S.team;
+    return { roster: t.roster.map(g => ({ id: g.id, name: g.name, num: g.num, pos: g.pos })), lineup: t.lineup, styles: t.fun ? t.styles : {}, fun: !!t.fun, names: !!t.names, star: t.star };
   }
   function send(now) {
     clearTimeout(sendT);
@@ -283,7 +373,7 @@ function startCoach() {
       if (!link || !keys) return;
       let p;
       if (S.live) { p = payload(); lastSent = p; }
-      else p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, look: S.look, legend: S.legend });
+      else p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, look: S.look, legend: S.legend, team: teamPayload() });
       const text = JSON.stringify(p);
       link.pub('board', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
     };
@@ -310,7 +400,18 @@ function startCoach() {
         if (sub.startsWith('who/')) {
           const id = sub.slice(4);
           if (!text) delete girls[id];
-          else try { const g = JSON.parse(text); girls[id] = { name: String(g.name || '').slice(0, 24), t: +g.t || 0 }; } catch (e) {}
+          else try {
+            const g = JSON.parse(text), rid = typeof g.rid === 'string' && S.team.roster.some(x => x.id === g.rid) ? g.rid : null;
+            girls[id] = { name: String(g.name || '').slice(0, 24), rid, t: +g.t || 0 };
+            const st = g.style;
+            if (rid && st && SHAPES[st.shape] && FUN_COLORS.includes(st.color)) {
+              const old = S.team.styles[rid];
+              if (!old || old.shape !== st.shape || old.color !== st.color) {
+                S.team.styles[rid] = { shape: st.shape, color: st.color }; save();
+                if (S.team.fun) { showStep(step(), { sel, selMark }); send(); }
+              }
+            }
+          } catch (e) {}
           header(); refreshSheet();
         } else if (sub.startsWith('q/')) {
           const id = sub.slice(2);
@@ -341,10 +442,11 @@ function startCoach() {
     const d = drill(), n = online().length, oq = openQs().length;
     $('top').innerHTML = `<button class="title" id="hDrills"><b>${esc(d.name)} ▾</b><small>${d.steps.length > 1 ? d.steps.length + ' שלבים' : 'שלב אחד'} · תרגילים</small></button>
       <button id="hLive" class="chip ${S.live ? 'on' : ''}"><span class="dot ${S.live ? 'live' : (up ? 'ok' : '')}"></span>${S.live ? 'משדר' : 'הכנה'}</button>
-      <button id="hGirls" class="chip">בנות ${n}${oq ? ' <span class="badge">' + oq + '?</span>' : ''}</button>`;
+      <button id="hTeam" class="chip" aria-label="הקבוצה">קבוצה</button><button id="hGirls" class="chip">בנות ${n}${oq ? ' <span class="badge">' + oq + '?</span>' : ''}</button>`;
     $('hDrills').onclick = () => openSheet('תרגילים', drillsSheet);
     $('hLive').onclick = () => openSheet('שיתוף עם הבנות', shareSheet);
     $('hGirls').onclick = () => openSheet('הבנות ושאלות', girlsSheet);
+    $('hTeam').onclick = () => openSheet('הקבוצה', teamSheet);
   }
   function stepsBar() {
     const d = drill(), el = $('steps'); if (!el) return;
@@ -365,7 +467,8 @@ function startCoach() {
   }
   function toolbar() {
     $('bottom').innerHTML = `<div id="steps"></div><div id="desc"></div>
-      <div class="row" id="toolRow">${TOOLS.map(t => `<button class="tool ${t.id === tool ? 'on' : ''}" data-tool="${t.id}">${iconSVG(t.id)}<span>${esc(t.label)}</span></button>`).join('')}</div>
+      <div class="cats" id="catRow">${GROUPS.map(g => `<button data-group="${g.id}" class="${g.id === group ? 'on' : ''}">${esc(g.label)}</button>`).join('')}</div>
+      <div class="row" id="toolRow"></div>
       <div class="row" id="actRow">
         <button class="act" id="aUndo">↶ בטל</button><button class="act" id="aRedo">↷ חזור</button>
         <button class="act" id="aColor"><span class="sw" style="background:${S.color || L.ink}"></span>צבע</button>
@@ -374,6 +477,18 @@ function startCoach() {
         <button class="act" id="aReset">שחקניות למקום</button>
         <button class="act" id="aLook">מראה</button><button class="act" id="aLegend">מקרא</button>
       </div>`;
+    const fillTools = () => {
+      const ids = ['move', 'erase'].concat(GROUPS.find(g => g.id === group).tools);
+      $('toolRow').innerHTML = ids.map((id, i) => { const t = TOOLS.find(x => x.id === id); return `${i === 2 ? '<span class="sep"></span>' : ''}<button class="tool ${id === tool ? 'on' : ''}" data-tool="${id}">${iconSVG(id)}<span>${esc(t.label)}</span></button>`; }).join('');
+    };
+    fillTools();
+    $('catRow').onclick = e => {
+      const b = e.target.closest('[data-group]'); if (!b) return;
+      group = b.dataset.group;
+      document.querySelectorAll('#catRow button').forEach(x => x.classList.toggle('on', x.dataset.group === group));
+      const first = GROUPS.find(g => g.id === group).tools[0];
+      tool = first; sel = selMark = null; fillTools(); describe(); showStep(step(), {});
+    };
     $('toolRow').onclick = e => {
       const b = e.target.closest('[data-tool]'); if (!b) return;
       tool = b.dataset.tool; sel = selMark = null;
@@ -512,7 +627,12 @@ function startCoach() {
     if (tool === 'move') {
       const t = hitToken(p);
       if (t) { before(); drag = { kind: 'tok', t, off: [t.x - p[0], t.y - p[1]], moved: false }; sel = t.id; selMark = null; showStep(step(), { sel }); return; }
-      if (markEl) { selMark = markEl.dataset.mid; sel = null; showStep(step(), { selMark }); markSelected(); return; }
+      if (markEl) {
+        selMark = markEl.dataset.mid; sel = null;
+        const m = step().marks.find(m => m.id === selMark);
+        if (m && POINT_MARKS.includes(m.type)) { before(); drag = { kind: 'pm', m, off: [m.x - p[0], m.y - p[1]], moved: false }; }
+        showStep(step(), { selMark }); markSelected(); return;
+      }
       sel = selMark = null; showStep(step(), {}); describe(); return;
     }
     if (tool === 'erase') {
@@ -534,6 +654,13 @@ function startCoach() {
       if (b) { b.x = p[0]; b.y = p[1]; } else step().tokens.push({ id: 'ball0', type: 'ball', n: 0, x: p[0], y: p[1] });
       changed(true); return;
     }
+    if (tool === 'cone') {
+      before(); step().marks.push({ id: uid(), type: 'cone', x: +p[0].toFixed(1), y: +p[1].toFixed(1) }); changed(false); return;
+    }
+    if (tool === 'num') {
+      const n = step().marks.filter(m => m.type === 'num').reduce((a, m) => Math.max(a, m.n || 0), 0) + 1;
+      before(); step().marks.push({ id: uid(), type: 'num', n, x: +p[0].toFixed(1), y: +p[1].toFixed(1), color: S.color || undefined }); changed(false); return;
+    }
     if (tool === 'text') {
       ask('טקסט על המגרש', 'מה לכתוב?', '').then(text => {
         if (!text) return;
@@ -543,14 +670,17 @@ function startCoach() {
     }
     if (LINE_TOOLS.includes(tool)) {
       let start = p, from = null;
-      if (tool !== 'pen') { from = hitToken(p, ['o', 'x']); if (from) start = [from.x, from.y]; }
+      if (tool !== 'pen' && tool !== 'zone') { from = hitToken(p, ['o', 'x']); if (from) start = [from.x, from.y]; }
       drag = { kind: 'line', pts: [start], from };
     }
   });
   svg.addEventListener('pointermove', e => {
     if (!drag) return;
     const p = toBoard(e);
-    if (drag.kind === 'tok') {
+    if (drag.kind === 'pm') {
+      drag.m.x = +(p[0] + drag.off[0]).toFixed(1); drag.m.y = +(p[1] + drag.off[1]).toFixed(1); drag.moved = true;
+      drawMarks(step().marks, selMark); send();
+    } else if (drag.kind === 'tok') {
       drag.t.x = +(p[0] + drag.off[0]).toFixed(1); drag.t.y = +(p[1] + drag.off[1]).toFixed(1); drag.moved = true;
       disp[drag.t.id] = { x: drag.t.x, y: drag.t.y }; drawTokens(sel); send();
     } else if (drag.kind === 'line') {
@@ -561,16 +691,19 @@ function startCoach() {
   const endDrag = e => {
     if (!drag) return;
     const d = drag; drag = null; gDraft.innerHTML = '';
-    if (d.kind === 'tok') { if (!d.moved) undo.pop(); else changed(false); return; }
+    if (d.kind === 'tok' || d.kind === 'pm') { if (!d.moved) undo.pop(); else changed(false); return; }
     if (d.kind === 'line') {
       let pts = d.pts;
       if (Court.pathLen(pts) < 4) return;
       pts = simplify(pts);
       // start at the edge of the player, end at the edge of a receiving player
       if (d.from) pts = trimStart(pts, 5);
-      if (['pass', 'handoff'].includes(tool)) {
-        const e2 = pts[pts.length - 1], to = hitToken(e2, ['o']);
-        if (to && to !== d.from) { pts[pts.length - 1] = [to.x, to.y]; pts = trimEndPts(pts, 5); }
+      if (tool === 'zone' && Court.pathLen(pts) < 15) return;
+      // arrows that end on a player snap to her: passes to our players, defence to whoever it marks
+      const snap = { pass: ['o'], handoff: ['o'], guard: ['o', 'x'], double: ['o', 'x'], closeout: ['o', 'x'], switch: ['o', 'x'] }[tool];
+      if (snap) {
+        const e2 = pts[pts.length - 1], to = hitToken(e2, snap);
+        if (to && to !== d.from) { pts[pts.length - 1] = [to.x, to.y]; if (tool !== 'double') pts = trimEndPts(pts, tool === 'guard' ? 4.6 : 5); }
       }
       before();
       step().marks.push({ id: uid(), type: tool, pts: pts.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]), color: S.color || undefined });
@@ -632,7 +765,7 @@ function startCoach() {
     };
     $('dNotes').oninput = e => { d.notes = e.target.value; save(); send(); };
     $('bkCopy').onclick = async () => {
-      const text = 'COACHBOARD1:' + btoa(unescape(encodeURIComponent(JSON.stringify(S.drills))));
+      const text = 'COACHBOARD1:' + btoa(unescape(encodeURIComponent(JSON.stringify({ drills: S.drills, team: S.team }))));
       try { await navigator.clipboard.writeText(text); toast('הגיבוי הועתק. שמור אותו בוואטסאפ לעצמך'); }
       catch (e) { dialog('העתק את הגיבוי', `<textarea readonly style="direction:ltr">${esc(text)}</textarea>`, [{ label: 'סגור', value: null }]); }
     };
@@ -641,9 +774,11 @@ function startCoach() {
       if (!text) return;
       try {
         const list = JSON.parse(decodeURIComponent(escape(atob(text.replace(/^COACHBOARD1:/, '').trim()))));
-        if (!Array.isArray(list)) throw 0;
+        const data = Array.isArray(list) ? { drills: list } : list;
+        if (!data || !Array.isArray(data.drills)) throw 0;
+        if (data.team && data.team.roster && !S.team.roster.length) { S.team = data.team; TEAM = S.team; }
         let added = 0;
-        for (const x of list) if (x && x.name && Array.isArray(x.steps)) { x.id = uid(); S.drills.push(x); added++; }
+        for (const x of data.drills) if (x && x.name && Array.isArray(x.steps)) { x.id = uid(); S.drills.push(x); added++; }
         save(); refreshSheet(); toast(added + ' תרגילים שוחזרו');
       } catch (e) { toast('הגיבוי לא תקין'); }
     };
@@ -666,10 +801,76 @@ function startCoach() {
       S.room = Net.newRoom(); save(); connect(); refreshSheet();
     };
   }
+  // ----- the team: roster, starting five, "that's you", own markers, star of practice -----
+  function teamChanged() { save(); showStep(step(), { sel, selMark }); send(true); refreshSheet(); }
+  async function girlDlg(g) {
+    const posOpts = [1, 2, 3, 4, 5].map(n => `<option value="${n}" ${g && +g.pos === n ? 'selected' : ''}>${n} · ${['רכזת', 'קלעית', 'פורוורד', 'פאוור', 'סנטרית'][n - 1]}</option>`).join('');
+    const r = await dialog(g ? 'עריכת שחקנית' : 'שחקנית חדשה',
+      `<div class="form"><label>שם<input id="gName" maxlength="20" value="${esc(g ? g.name : '')}" placeholder="שם פרטי"></label>
+       <label>מספר חולצה<input id="gNum" inputmode="numeric" maxlength="2" value="${esc(g ? g.num : '')}" placeholder="7"></label>
+       <label>עמדה<select id="gPos">${posOpts}</select></label></div>`,
+      [{ label: 'שמור', value: 'ok', cls: 'pri' }, { label: 'ביטול', value: null }]);
+    if (r !== 'ok') return null;
+    const name = $('gName').value.trim().slice(0, 20), num = $('gNum').value.replace(/\D/g, '').slice(0, 2), pos = +$('gPos').value || 1;
+    if (!name) { toast('צריך שם'); return null; }
+    return { name, num, pos };
+  }
+  function teamSheet(b) {
+    const t = S.team, R = t.roster.slice().sort((a, c) => (+a.num || 99) - (+c.num || 99));
+    const opt = (pos) => `<option value="">—</option>` + R.map(g => `<option value="${esc(g.id)}" ${t.lineup[pos] === g.id ? 'selected' : ''}>${esc(g.num ? '#' + g.num + ' ' : '')}${esc(g.name)}</option>`).join('');
+    b.innerHTML = `
+      <div class="toggle"><div><b>"זו את!"</b><small>כל בת בוחרת את עצמה מהרשימה, והעיגול שלה מאיר אצלה בטלפון. השמות מופיעים מתחת לעיגולים</small></div><button id="tNames" class="${t.names ? 'on' : ''}">${t.names ? 'פועל' : 'כבוי'}</button></div>
+      <div class="toggle"><div><b>עיצוב אישי</b><small>הבנות בוחרות צורה וצבע לסימון שלהן: כוכב, לב, ברק, כתר…</small></div><button id="tFun" class="${t.fun ? 'on' : ''}">${t.fun ? 'פועל' : 'כבוי'}</button></div>
+      <div class="sec">החמישייה על המגרש (מי היא כל עיגול)</div>
+      <div class="lineup">${[1, 2, 3, 4, 5].map(n => `<label><span class="pn">${n}</span><select data-pos="${n}">${opt(n)}</select></label>`).join('')}</div>
+      <div class="sec">הבנות בקבוצה (${R.length})</div>
+      <div class="list">${R.length ? R.map(g => {
+        const st = t.styles[g.id], isStar = t.star && t.star.rid === g.id;
+        return `<div class="item">${st && t.fun ? markerPreview(st, g.pos, 34) : `<span class="numB">${esc(g.num || '?')}</span>`}
+          <div class="grow" style="padding-top:4px">${esc(g.name)}<small>עמדה ${esc(g.pos)}${g.num ? ' · חולצה ' + esc(g.num) : ''}</small></div>
+          <button data-star="${esc(g.id)}" class="${isStar ? 'on' : ''}" aria-label="כוכבת האימון">★</button>
+          <button data-edit="${esc(g.id)}" aria-label="עריכה">✎</button></div>`;
+      }).join('') : '<p class="wait">עוד אין בנות ברשימה. הוסף אותן פעם אחת, וכל אחת תבחר את עצמה בכניסה</p>'}</div>
+      <div class="btns"><button class="pri" id="tAdd">+ הוסף שחקנית</button>${t.star ? '<button id="tUnstar">בטל כוכבת</button>' : ''}</div>
+      <p class="wait">★ = כוכבת האימון: אצלה בטלפון קופצת חגיגה, וכולן רואות כוכב על העיגול שלה</p>`;
+    $('tNames').onclick = () => { t.names = !t.names; teamChanged(); };
+    $('tFun').onclick = () => { t.fun = !t.fun; teamChanged(); toast(t.fun ? 'הבנות יכולות לעצב את הסימון שלהן' : 'עיצוב אישי כבוי'); };
+    b.querySelectorAll('[data-pos]').forEach(el => el.onchange = () => {
+      const pos = el.dataset.pos, rid = el.value;
+      for (const k in t.lineup) if (t.lineup[k] === rid) delete t.lineup[k];
+      if (rid) t.lineup[pos] = rid; else delete t.lineup[pos];
+      teamChanged();
+    });
+    b.querySelectorAll('[data-star]').forEach(el => el.onclick = () => {
+      const rid = el.dataset.star;
+      t.star = t.star && t.star.rid === rid ? null : { rid, t: Date.now() };
+      teamChanged();
+      if (t.star) toast('כוכבת האימון: ' + t.roster.find(g => g.id === rid).name + (S.live ? '' : '. היא תראה את זה כשתתחיל לשדר'));
+    });
+    b.querySelectorAll('[data-edit]').forEach(el => el.onclick = async () => {
+      const g = t.roster.find(x => x.id === el.dataset.edit);
+      const act = await dialog(g.name, '', [{ label: 'ערוך', value: 'e', cls: 'pri' }, { label: 'הסר מהקבוצה', value: 'd', cls: 'danger' }, { label: 'סגור', value: null }]);
+      if (act === 'e') { const v = await girlDlg(g); if (v) { Object.assign(g, v); teamChanged(); } }
+      if (act === 'd' && await confirmDlg('להסיר את ' + g.name + '?', 'היא תצא מהרשימה ומהחמישייה.', 'הסר')) {
+        t.roster = t.roster.filter(x => x.id !== g.id);
+        for (const k in t.lineup) if (t.lineup[k] === g.id) delete t.lineup[k];
+        delete t.styles[g.id]; if (t.star && t.star.rid === g.id) t.star = null;
+        teamChanged();
+      }
+    });
+    $('tAdd').onclick = async () => {
+      const v = await girlDlg(null); if (!v) return;
+      const g = Object.assign({ id: uid() }, v);
+      t.roster.push(g);
+      if (!t.lineup[g.pos]) t.lineup[g.pos] = g.id;
+      teamChanged();
+    };
+    if ($('tUnstar')) $('tUnstar').onclick = () => { t.star = null; teamChanged(); };
+  }
   function girlsSheet(b) {
     const on = online(), qs = Object.values(questions).sort((a, c) => (a.done - c.done) || (c.t - a.t));
     b.innerHTML = `<div class="sec">מחוברות עכשיו (${on.length})</div>
-      <div class="names">${on.length ? on.map(g => `<span><span class="dot ok"></span>${esc(g.name)}</span>`).join('') : '<span>עוד אף אחת. שלח להן את הקישור</span>'}</div>
+      <div class="names">${on.length ? on.map(g => `<span><span class="dot ok"></span>${esc(g.name)}${g.rid ? "" : " (לא מהרשימה)"}</span>`).join('') : '<span>עוד אף אחת. שלח להן את הקישור</span>'}</div>
       <div class="sec">שאלות</div>
       ${qs.length ? qs.map(q => `<div class="q ${q.done ? 'done' : ''}"><div class="who">${esc(q.name)}</div><div>${esc(q.text)}</div><div class="meta">${esc(q.where)}${q.x != null ? ' · שלב ' + (q.step + 1) + ' · יש סימון על המגרש' : ''}</div>${q.reply ? `<div class="rep">ענית: ${esc(q.reply)}</div>` : ''}
         <div class="btns">${q.x != null ? `<button data-show="${esc(q.id)}">הראה במגרש</button>` : ''}<button data-rep="${esc(q.id)}">ענה</button>${q.done ? '' : `<button data-done="${esc(q.id)}">טופל ✓</button>`}</div></div>`).join('') : '<p class="wait">אין שאלות. כשבת שואלת, השאלה והסימון שלה מופיעים כאן</p>'}

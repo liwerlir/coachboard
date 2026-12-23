@@ -31,7 +31,7 @@ const disp = {};          // displayed token positions (for smooth motion)
 let TEAM = null, ME_RID = null;
 const girlOf = n => { const rid = TEAM && TEAM.lineup && TEAM.lineup[n]; return rid ? (TEAM.roster || []).find(g => g.id === rid) || null : null; };
 const myGirl = () => ME_RID && TEAM ? (TEAM.roster || []).find(g => g.id === ME_RID) || null : null;
-let shownTokens = [], shownMarks = [], animId = 0;
+let shownTokens = [], shownMarks = [], animId = 0, lastDur = 0;
 
 function setLook(id, full) {
   if (!LOOKS[id]) id = 'club';
@@ -80,8 +80,24 @@ function drawMarks(marks, selMark) {
   }).join('');
 }
 // Find the arrow a token travels along between two steps, so the motion follows the drawing.
+const MOVE_MARKS = ['cut', 'vcut', 'dribble', 'screen'];
+const nextMove = (marks, used, p) => marks.find(m => !used.has(m) && m.pts && m.pts.length > 1 && MOVE_MARKS.includes(m.type) && dist(m.pts[0], p) < 8);
 function travelPath(marks, from, to) {
   if (Math.hypot(from.x - to.x, from.y - to.y) < 1) return null;
+  const used = new Set(), path = [[from.x, from.y]];
+  let cur = [from.x, from.y], m;
+  while ((m = nextMove(marks, used, cur)) && used.size < 8) {
+    used.add(m);
+    path.push(...resample(m.pts, 1));
+    const e = m.pts[m.pts.length - 1];
+    const f = marks.find(f => f.type === 'fake' && dist([f.jx != null ? f.jx : f.x, f.jy != null ? f.jy : f.y], e) < 9);
+    if (f) { // the fake: a quick shake sideways at the joint
+      const a = m.pts[Math.max(0, m.pts.length - 4)], l = dist(a, e) || 1, vx = -(e[1] - a[1]) / l, vy = (e[0] - a[0]) / l;
+      for (const k of [2.6, -2.6, 2, -1.4, 0]) path.push([e[0] + vx * k, e[1] + vy * k]);
+    }
+    cur = e;
+  }
+  if (used.size && dist(cur, [to.x, to.y]) < 10) { path.push([to.x, to.y]); return path; }
   for (const m of marks) {
     if (!m.pts || m.type === 'pen' || m.type === 'shot') continue;
     const s = m.pts[0], e = m.pts[m.pts.length - 1];
@@ -110,18 +126,27 @@ function showStep(step, opt) {
     return { id: t.id, from: { ...from }, to: t, path: travelPath(prevMarks, from, t) };
   }).filter(Boolean);
   for (const k in disp) if (!step.tokens.some(t => t.id === k)) delete disp[k];
+  const bp = plans.find(p => p.to.type === 'ball');
+  if (bp) {
+    const carrier = plans.find(p => p !== bp && p.path && dist([p.from.x, p.from.y], [bp.from.x, bp.from.y]) < 9 && dist([p.to.x, p.to.y], [bp.to.x, bp.to.y]) < 9);
+    if (carrier) { bp.follow = carrier; bp.off = [bp.to.x - carrier.to.x, bp.to.y - carrier.to.y]; }
+  }
+  const longest = plans.reduce((a, p) => Math.max(a, p.path ? Court.pathLen(p.path) : 0), 0);
   const my = ++animId;
   gMarks.style.opacity = ''; gMarks.classList.remove('appear');
   if (!plans.length) { drawMarks(step.marks, o.selMark); drawTokens(o.sel); return; }
   // Move along the old arrows while they fade, then a clean court, then the new arrows appear.
   drawMarks(prevMarks.filter(m => m.pts), null);
-  const dur = o.dur || 900, t0 = performance.now();
+  const dur = Math.max(o.dur || 900, Math.min(4200, longest * 16)), t0 = performance.now();
+  lastDur = dur;
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const frame = now => {
     if (my !== animId) return;
     let k = reduce ? 1 : Math.min(1, (now - t0) / dur);
     const e = k < .5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-    for (const p of plans) disp[p.id] = p.path ? along(p.path, e) : { x: p.from.x + (p.to.x - p.from.x) * e, y: p.from.y + (p.to.y - p.from.y) * e };
+    const ee = longest > 60 ? k : e;   // long runs: steady pace, short moves: ease in and out
+    for (const p of plans) if (!p.follow) disp[p.id] = p.path ? along(p.path, ee) : { x: p.from.x + (p.to.x - p.from.x) * e, y: p.from.y + (p.to.y - p.from.y) * e };
+    for (const p of plans) if (p.follow) { const c = disp[p.follow.id]; disp[p.id] = { x: c.x + p.off[0], y: c.y + p.off[1] }; }
     drawTokens(o.sel);
     gMarks.style.opacity = String(Math.max(0, 1 - k * 1.25));
     if (k < 1) return requestAnimationFrame(frame);
@@ -694,16 +719,29 @@ function startCoach() {
     const d = drill();
     if (d.steps.length < 2) return toast('צריך לפחות שני שלבים. לחץ "+ שלב"');
     if (S.step >= d.steps.length - 1) { S.step = 0; showStep(step(), {}); send(true); }
-    playing = setInterval(() => {
+    const tick = () => {
+      if (!playing) return;
       if (S.step >= drill().steps.length - 1) return stopPlay();
-      S.step++; showStep(step(), { animate: true, dur: 1100 }); send(true); stepsBar();
-    }, 3000);
+      lastDur = 1100; S.step++; showStep(step(), { animate: true, dur: 1100 }); send(true); stepsBar();
+      playing = setTimeout(tick, lastDur + 1900);
+    };
+    playing = setTimeout(tick, 1500);
     stepsBar();
   }
-  function stopPlay() { clearInterval(playing); playing = null; save(); stepsBar(); send(); }
+  function stopPlay() { clearTimeout(playing); playing = null; save(); stepsBar(); send(); }
 
   // ----- drawing on the court -----
   let drag = null;
+  // the end of a movement arrow near a point (to continue the same move)
+  function arrowEnd(p, max) {
+    let best = null, bd = max;
+    for (const m of step().marks) {
+      if (!m.pts || !MOVE_MARKS.includes(m.type)) continue;
+      const e = m.pts[m.pts.length - 1], d = dist(e, p);
+      if (d < bd) { bd = d; best = [e[0], e[1]]; }
+    }
+    return best;
+  }
   function hitToken(p, types) {
     let best = null, bd = 6.5;
     for (const t of step().tokens) { if (types && !types.includes(t.type)) continue; const d = Math.hypot(t.x - p[0], t.y - p[1]) - (t.type === 'ball' ? 1.5 : 0); if (d < bd) { bd = d; best = t; } }
@@ -751,14 +789,15 @@ function startCoach() {
     }
     if (tool === 'fake') {
       const on = hitToken(p, ['o', 'x']);
-      const at = on ? [on.x - 10, on.y - 2] : p;
+      const joint = on ? null : arrowEnd(p, 9);
+      const at = on ? [on.x - 10, on.y - 2] : joint ? [joint[0] - 11, joint[1] + 1] : p;
       const ballT = step().tokens.find(t => t.type === 'ball');
       const hasBall = !!(on && ballT && Math.hypot(ballT.x - on.x, ballT.y - on.y) < 9);
       dialog('איזו הטעיה?', '', FAKE_KINDS.map(([k, n]) => ({ label: n, value: k })).concat([{ label: 'לכתוב לבד', value: '_own' }, { label: 'ביטול', value: null }])).then(async k => {
         if (!k) return;
         let text;
         if (k === '_own') { text = await ask('הטעיה', 'מה ההטעיה? למשל: הטעיה שמאלה, פורצת ימינה', ''); if (!text) return; }
-        before(); step().marks.push({ id: uid(), type: 'fake', kind: k === '_own' ? 'own' : k, text: text ? text.slice(0, 30) : undefined, ball: !on, x: +at[0].toFixed(1), y: +Math.max(-3, at[1]).toFixed(1), color: S.color || undefined }); changed(false);
+        before(); step().marks.push({ id: uid(), type: 'fake', kind: k === '_own' ? 'own' : k, text: text ? text.slice(0, 30) : undefined, ball: !on, jx: joint ? +joint[0].toFixed(1) : undefined, jy: joint ? +joint[1].toFixed(1) : undefined, x: +at[0].toFixed(1), y: +Math.max(-3, at[1]).toFixed(1), color: S.color || undefined }); changed(false);
       });
       return;
     }
@@ -775,7 +814,12 @@ function startCoach() {
     }
     if (LINE_TOOLS.includes(tool)) {
       let start = p, from = null;
-      if (tool !== 'pen' && tool !== 'zone') { from = hitToken(p, ['o', 'x']); if (from) start = [from.x, from.y]; }
+      if (tool !== 'pen' && tool !== 'zone') {
+        from = hitToken(p, ['o', 'x']);
+        const j = arrowEnd(p, 7);
+        if (j && (!from || dist(j, p) < Math.hypot(from.x - p[0], from.y - p[1]))) { start = j; from = null; }
+        else if (from) start = [from.x, from.y];
+      }
       drag = { kind: 'line', pts: [start], from };
     }
   });

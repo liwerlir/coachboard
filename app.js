@@ -335,6 +335,11 @@ function startCoach() {
     S = { drills: d, cur: d[0].id, step: 0, look: 'club', live: false, legend: true, room: Net.newRoom(), color: null };
   }
   S.live = false;   // every time the app opens, nothing is shown to the girls until the coach says so
+  if (!S.folders) {
+    S.folders = [['attack', 'התקפה'], ['defence', 'הגנה'], ['break', 'מתפרצות'], ['special', 'מצבים מיוחדים'], ['warm', 'חימום ותרגול']].map(([id, name]) => ({ id, name }));
+    const guess = { 'פיק אנד רול מהראש': 'attack', 'הורנס': 'attack', 'הגנת אזור 2-3': 'defence', 'מתפרצת 3 על 2 (מגרש מלא)': 'break' };
+    for (const x of S.drills) if (!x.free && x.folder === undefined) x.folder = guess[x.name] || null;
+  }
   if (!S.team) S.team = { roster: [], lineup: {}, styles: {}, fun: false, names: true, star: null };
   TEAM = S.team;
   let group = 'people';
@@ -440,10 +445,10 @@ function startCoach() {
   // ----- header, steps, toolbar -----
   function header() {
     const d = drill(), n = online().length, oq = openQs().length;
-    $('top').innerHTML = `<button class="title" id="hDrills"><b>${esc(d.name)} ▾</b><small>${d.steps.length > 1 ? d.steps.length + ' שלבים' : 'שלב אחד'} · תרגילים</small></button>
+    $('top').innerHTML = `<button class="title" id="hDrills"><b>${esc(d.name)} ▾</b><small>${d.free ? 'לא שמור · ' : d.folder ? esc(folderName(d.folder)) + ' · ' : ''}${d.steps.length > 1 ? d.steps.length + ' שלבים' : 'שלב אחד'} · ספריית תרגילים</small></button>
       <button id="hLive" class="chip ${S.live ? 'on' : ''}"><span class="dot ${S.live ? 'live' : (up ? 'ok' : '')}"></span>${S.live ? 'משדר' : 'הכנה'}</button>
       <button id="hTeam" class="chip" aria-label="הקבוצה">קבוצה</button><button id="hGirls" class="chip">בנות ${n}${oq ? ' <span class="badge">' + oq + '?</span>' : ''}</button>`;
-    $('hDrills').onclick = () => openSheet('תרגילים', drillsSheet);
+    $('hDrills').onclick = () => openSheet('ספריית התרגילים', drillsSheet);
     $('hLive').onclick = () => openSheet('שיתוף עם הבנות', shareSheet);
     $('hGirls').onclick = () => openSheet('הבנות ושאלות', girlsSheet);
     $('hTeam').onclick = () => openSheet('הקבוצה', teamSheet);
@@ -732,40 +737,113 @@ function startCoach() {
   }
 
   // ----- sheets -----
+  // ----- the drill library: folders, search, "for the next game", save from the free board -----
+  let libFolder = 'all', libQuery = '';
+  const folderName = id => (S.folders.find(f => f.id === id) || {}).name || '';
+  const blankStep = () => ({ tokens: [[75, 88], [20, 52], [130, 52], [14, 10], [136, 10]].map((p, i) => ({ id: 'o' + (i + 1), type: 'o', n: i + 1, x: p[0], y: p[1] })).concat([{ id: 'ball0', type: 'ball', n: 0, x: 79, y: 84 }]), marks: [] });
+  function openDrill(id) {
+    if (playing) stopPlay();
+    S.cur = id; S.step = 0; sel = selMark = null; undo = []; redo = [];
+    for (const k in disp) delete disp[k]; shownMarks = [];
+    changed(false); pins();
+  }
+  // One dialog for name, folder and (for a new drill) court.
+  async function drillDlg(title, name, folder, withCourt) {
+    const fo = `<option value="">בלי תיקייה</option>` + S.folders.map(f => `<option value="${f.id}" ${f.id === folder ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
+    const r = await dialog(title, `<div class="form"><label>שם התרגיל<input id="dName" maxlength="40" value="${esc(name || '')}" placeholder="למשל: פיק אנד רול שמאל"></label>
+      <label>תיקייה<select id="dFolder">${fo}</select></label>
+      ${withCourt ? `<label>מגרש<select id="dCourt"><option value="half">חצי מגרש</option><option value="full">מגרש מלא</option></select></label>` : ''}</div>`,
+      [{ label: 'שמור', value: 'ok', cls: 'pri' }, { label: 'ביטול', value: null }]);
+    if (r !== 'ok') return null;
+    const n = $('dName').value.trim().slice(0, 40);
+    if (!n) { toast('צריך שם לתרגיל'); return null; }
+    return { name: n, folder: $('dFolder').value || null, court: withCourt ? $('dCourt').value : null };
+  }
+  async function pickFolder(cur) {
+    const btns = [{ label: 'בלי תיקייה', value: '-' }].concat(S.folders.map(f => ({ label: f.name, value: f.id, cls: f.id === cur ? 'pri' : '' })));
+    btns.push({ label: 'ביטול', value: null });
+    const r = await dialog('להעביר לתיקייה', '', btns);
+    return r == null ? undefined : (r === '-' ? null : r);
+  }
   function drillsSheet(b) {
     const d = drill();
-    b.innerHTML = `<div class="list">${S.drills.map(x => `<div class="item ${x.id === S.cur ? 'cur' : ''}"><button class="grow" data-open="${x.id}">${esc(x.name)}<small>${x.steps.length} ${x.steps.length > 1 ? 'שלבים' : 'שלב'}${x.notes ? ' · ' + esc(x.notes.slice(0, 50)) : ''}</small></button></div>`).join('')}</div>
-      <div class="btns"><button class="pri" id="dNew">+ תרגיל חדש</button><button id="dDup">שכפל</button><button id="dRen">שנה שם</button><button id="dDel" class="danger">מחק</button></div>
-      <div class="sec">הסבר לתרגיל (הבנות רואות אותו מתחת למגרש)</div>
-      <textarea id="dNotes" maxlength="400" placeholder="למשל: 5 עולה לחסום, 1 קוראת את ההגנה">${esc(d.notes || '')}</textarea>
+    const free = S.drills.find(x => x.free);
+    const count = f => S.drills.filter(x => !x.free && (f === 'all' || (f === 'fav' ? x.fav : f === 'none' ? !x.folder : x.folder === f))).length;
+    const q = libQuery.trim().toLowerCase();
+    let list = S.drills.filter(x => !x.free);
+    if (libFolder === 'fav') list = list.filter(x => x.fav);
+    else if (libFolder === 'none') list = list.filter(x => !x.folder);
+    else if (libFolder !== 'all') list = list.filter(x => x.folder === libFolder);
+    if (q) list = S.drills.filter(x => !x.free && (x.name.toLowerCase().includes(q) || (x.notes || '').toLowerCase().includes(q) || folderName(x.folder).toLowerCase().includes(q)));
+    list.sort((a, c) => (c.fav ? 1 : 0) - (a.fav ? 1 : 0) || a.name.localeCompare(c.name, 'he'));
+    const chips = [['all', 'הכול'], ['fav', '★ למשחק']].concat(S.folders.map(f => [f.id, f.name])).concat(count('none') ? [['none', 'בלי תיקייה']] : []);
+    const row = x => `<div class="item ${x.id === S.cur ? 'cur' : ''}">
+        <button class="favB ${x.fav ? 'on' : ''}" data-fav="${x.id}" aria-label="למשחק הקרוב">${x.fav ? '★' : '☆'}</button>
+        <button class="grow" data-open="${x.id}">${esc(x.name)}<small>${x.id === S.cur ? 'פתוח עכשיו · ' : ''}${x.folder ? esc(folderName(x.folder)) + ' · ' : ''}${x.steps.length} ${x.steps.length > 1 ? 'שלבים' : 'שלב'}${x.court === 'full' ? ' · מגרש מלא' : ''}</small></button>
+        <button class="more" data-more="${x.id}" aria-label="אפשרויות">⋯</button></div>`;
+    b.innerHTML = `<input id="lQ" type="search" placeholder="חיפוש תרגיל" value="${esc(libQuery)}" autocomplete="off">
+      <div class="chips">${chips.map(([id, n]) => `<button data-f="${id}" class="${!q && libFolder === id ? 'on' : ''}">${esc(n)} <span>${count(id)}</span></button>`).join('')}<button id="fAdd" class="ghost">+ תיקייה</button></div>
+      ${free && !q && libFolder === 'all' ? `<div class="item ${free.id === S.cur ? 'cur' : ''}"><span class="favB">✎</span><button class="grow" data-open="${free.id}">לוח חופשי<small>לצייר ולשחק בלי לשמור${free.id === S.cur ? ' · פתוח עכשיו' : ''}</small></button></div>` : ''}
+      <div class="list" style="margin-top:6px">${list.length ? list.map(row).join('') : `<p class="wait">${q ? 'לא מצאתי תרגיל כזה' : libFolder === 'fav' ? 'סמן ☆ ליד תרגילים כדי שיחכו לך כאן למשחק' : 'אין עדיין תרגילים בתיקייה הזו'}</p>`}</div>
+      ${!['all', 'fav', 'none'].includes(libFolder) && !q ? `<div class="btns"><button id="fRen" class="ghost">שנה שם תיקייה</button><button id="fDel" class="ghost danger">מחק תיקייה</button></div>` : ''}
+      <div class="btns"><button class="pri" id="dNew">+ תרגיל חדש</button>${d.free ? '<button id="dSaveFree">שמור את הלוח כתרגיל</button>' : ''}${S.drills.some(x => x.fav) ? '<button id="favClear" class="ghost">נקה ★</button>' : ''}</div>
+      ${d.free ? '' : `<div class="sec">הסבר ל"${esc(d.name)}" (הבנות רואות אותו מתחת למגרש)</div>
+      <textarea id="dNotes" maxlength="400" placeholder="למשל: 5 עולה לחסום, 1 קוראת את ההגנה">${esc(d.notes || '')}</textarea>`}
       <div class="sec">גיבוי (כדי שהתרגילים לא ילכו לאיבוד)</div>
       <div class="btns"><button id="bkCopy">העתק גיבוי</button><button id="bkLoad">שחזר מגיבוי</button></div>`;
-    b.querySelectorAll('[data-open]').forEach(el => el.onclick = () => {
-      if (playing) stopPlay();
-      S.cur = el.dataset.open; S.step = 0; sel = selMark = null; undo = []; redo = [];
-      for (const k in disp) delete disp[k]; shownMarks = [];
-      changed(false); pins(); closeSheet();
+    const qEl = $('lQ');
+    qEl.oninput = () => { libQuery = qEl.value; const pos = qEl.selectionStart; refreshSheet(); const n = $('lQ'); n.focus(); try { n.setSelectionRange(pos, pos); } catch (e) {} };
+    b.querySelectorAll('[data-f]').forEach(el => el.onclick = () => { libFolder = el.dataset.f; libQuery = ''; refreshSheet(); });
+    b.querySelectorAll('[data-open]').forEach(el => el.onclick = () => { openDrill(el.dataset.open); closeSheet(); });
+    b.querySelectorAll('[data-fav]').forEach(el => el.onclick = () => { const x = S.drills.find(y => y.id === el.dataset.fav); x.fav = !x.fav; save(); refreshSheet(); });
+    b.querySelectorAll('[data-more]').forEach(el => el.onclick = async () => {
+      const x = S.drills.find(y => y.id === el.dataset.more);
+      const act = await dialog(x.name, x.notes ? `<p>${esc(x.notes)}</p>` : '', [
+        { label: 'פתח', value: 'open', cls: 'pri' }, { label: 'שנה שם', value: 'ren' }, { label: 'העבר לתיקייה', value: 'move' },
+        { label: 'שכפל', value: 'dup' }, { label: 'מחק', value: 'del', cls: 'danger' }, { label: 'סגור', value: null }]);
+      if (act === 'open') { openDrill(x.id); closeSheet(); }
+      if (act === 'ren') { const n = await ask('שם התרגיל', '', x.name); if (n) { x.name = n.slice(0, 40); save(); header(); send(); refreshSheet(); } }
+      if (act === 'move') { const f = await pickFolder(x.folder); if (f !== undefined) { x.folder = f; save(); header(); refreshSheet(); toast(f ? 'הועבר ל' + folderName(f) : 'הוצא מהתיקייה'); } }
+      if (act === 'dup') { const c = clone(x); c.id = uid(); c.name = x.name + ' (עותק)'; c.fav = false; S.drills.push(c); save(); refreshSheet(); toast('נוצר עותק'); }
+      if (act === 'del') {
+        if (!(await confirmDlg('למחוק את "' + x.name + '"?', 'התרגיל יימחק מהטלפון הזה. אי אפשר לבטל.', 'מחק'))) return;
+        S.drills = S.drills.filter(y => y.id !== x.id);
+        if (S.cur === x.id) openDrill((S.drills.find(y => y.free) || S.drills[0]).id); else save();
+        refreshSheet();
+      }
     });
+    $('fAdd').onclick = async () => {
+      const n = await ask('תיקייה חדשה', 'למשל: אינבאונד, נגד לחץ, חימום', '');
+      if (!n) return;
+      const f = { id: uid(), name: n.slice(0, 24) }; S.folders.push(f); libFolder = f.id; save(); refreshSheet();
+    };
+    if ($('fRen')) $('fRen').onclick = async () => { const f = S.folders.find(x => x.id === libFolder); const n = await ask('שם התיקייה', '', f.name); if (n) { f.name = n.slice(0, 24); save(); header(); refreshSheet(); } };
+    if ($('fDel')) $('fDel').onclick = async () => {
+      const f = S.folders.find(x => x.id === libFolder), k = count(f.id);
+      if (!(await confirmDlg('למחוק את התיקייה "' + f.name + '"?', k ? 'התרגילים שבה (' + k + ') לא יימחקו, הם יעברו ל"בלי תיקייה".' : 'התיקייה ריקה.', 'מחק תיקייה'))) return;
+      S.drills.forEach(x => { if (x.folder === f.id) x.folder = null; });
+      S.folders = S.folders.filter(x => x.id !== f.id); libFolder = 'all'; save(); header(); refreshSheet();
+    };
     $('dNew').onclick = async () => {
-      const name = await ask('תרגיל חדש', 'איך קוראים לתרגיל?', '');
-      if (!name) return;
-      const court = await dialog('איזה מגרש?', '', [{ label: 'חצי מגרש', value: 'half', cls: 'pri' }, { label: 'מגרש מלא', value: 'full' }]);
-      const n = { id: uid(), name, notes: '', court: court || 'half', steps: [{ tokens: [[75, 88], [20, 52], [130, 52], [14, 10], [136, 10]].map((p, i) => ({ id: 'o' + (i + 1), type: 'o', n: i + 1, x: p[0], y: p[1] })).concat([{ id: 'ball0', type: 'ball', n: 0, x: 79, y: 84 }]), marks: [] }] };
-      S.drills.push(n); S.cur = n.id; S.step = 0; undo = []; redo = [];
-      for (const k in disp) delete disp[k];
-      changed(false); closeSheet(); toast('התרגיל נשמר אוטומטית בכל שינוי');
+      const inFolder = S.folders.some(f => f.id === libFolder) ? libFolder : null;
+      const v = await drillDlg('תרגיל חדש', '', inFolder, true);
+      if (!v) return;
+      const n = { id: uid(), name: v.name, folder: v.folder, notes: '', court: v.court || 'half', steps: [blankStep()] };
+      S.drills.push(n); openDrill(n.id); closeSheet(); toast('התרגיל נשמר לבד בכל שינוי');
     };
-    $('dDup').onclick = () => { const c = clone(d); c.id = uid(); c.name = d.name + ' (עותק)'; delete c.free; S.drills.push(c); S.cur = c.id; changed(false); refreshSheet(); };
-    $('dRen').onclick = async () => { const name = await ask('שם התרגיל', '', d.name); if (name) { d.name = name; changed(false); refreshSheet(); } };
-    $('dDel').onclick = async () => {
-      if (S.drills.length < 2) return toast('צריך להשאיר לפחות תרגיל אחד');
-      if (!(await confirmDlg('למחוק את "' + d.name + '"?', 'התרגיל יימחק מהטלפון הזה. אי אפשר לבטל.', 'מחק'))) return;
-      S.drills = S.drills.filter(x => x.id !== d.id); S.cur = S.drills[0].id; S.step = 0; undo = []; redo = [];
-      changed(false); refreshSheet();
+    if ($('dSaveFree')) $('dSaveFree').onclick = async () => {
+      const inFolder = S.folders.some(f => f.id === libFolder) ? libFolder : null;
+      const v = await drillDlg('לשמור את מה שציירת', '', inFolder, false);
+      if (!v) return;
+      const c = clone(d); c.id = uid(); c.name = v.name; c.folder = v.folder; delete c.free; c.fav = false;
+      S.drills.push(c);
+      d.steps = [blankStep()]; d.notes = ''; d.court = 'half';   // the free board starts clean again
+      openDrill(c.id); closeSheet(); toast('נשמר בשם "' + c.name + '"' + (c.folder ? ' בתיקייה ' + folderName(c.folder) : ''));
     };
-    $('dNotes').oninput = e => { d.notes = e.target.value; save(); send(); };
+    if ($('favClear')) $('favClear').onclick = () => { S.drills.forEach(x => x.fav = false); save(); refreshSheet(); };
+    if ($('dNotes')) $('dNotes').oninput = e => { d.notes = e.target.value; save(); send(); };
     $('bkCopy').onclick = async () => {
-      const text = 'COACHBOARD1:' + btoa(unescape(encodeURIComponent(JSON.stringify({ drills: S.drills, team: S.team }))));
+      const text = 'COACHBOARD1:' + btoa(unescape(encodeURIComponent(JSON.stringify({ drills: S.drills, folders: S.folders, team: S.team }))));
       try { await navigator.clipboard.writeText(text); toast('הגיבוי הועתק. שמור אותו בוואטסאפ לעצמך'); }
       catch (e) { dialog('העתק את הגיבוי', `<textarea readonly style="direction:ltr">${esc(text)}</textarea>`, [{ label: 'סגור', value: null }]); }
     };
@@ -777,8 +855,9 @@ function startCoach() {
         const data = Array.isArray(list) ? { drills: list } : list;
         if (!data || !Array.isArray(data.drills)) throw 0;
         if (data.team && data.team.roster && !S.team.roster.length) { S.team = data.team; TEAM = S.team; }
+        for (const f of data.folders || []) if (f && f.name && !S.folders.some(x => x.id === f.id)) S.folders.push({ id: String(f.id), name: String(f.name).slice(0, 24) });
         let added = 0;
-        for (const x of data.drills) if (x && x.name && Array.isArray(x.steps)) { x.id = uid(); S.drills.push(x); added++; }
+        for (const x of data.drills) if (x && x.name && Array.isArray(x.steps) && !x.free) { x.id = uid(); if (x.folder && !S.folders.some(f => f.id === x.folder)) x.folder = null; S.drills.push(x); added++; }
         save(); refreshSheet(); toast(added + ' תרגילים שוחזרו');
       } catch (e) { toast('הגיבוי לא תקין'); }
     };

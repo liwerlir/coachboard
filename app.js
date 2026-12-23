@@ -199,7 +199,7 @@ function startPlayer(room, keyStr) {
     const open = myQs.filter(q => !q.done).length, t = team();
     bottom.innerHTML = (asking ? `<div class="hint">געי במקום על המגרש שלא ברור לך</div>` : '') +
       `<div class="bar">${board && board.legend ? '<button id="pLeg">מקרא</button>' : ''}
-      ${t && t.fun && me.rid ? '<button id="pStyle">העיצוב שלי</button>' : ''}
+      ${me.rid ? '<button id="pStyle">העיצוב שלי</button>' : ''}
       <button id="pAsk" class="${asking ? 'on' : 'pri'}">${asking ? 'ביטול' : 'יש לי שאלה'}</button>
       ${myQs.length ? `<button id="pMine">השאלות שלי${open ? ' <span class="badge">' + open + '</span>' : ''}</button>` : ''}</div>`;
     if ($('pLeg')) $('pLeg').onclick = () => openSheet('מקרא: מה כל סימון אומר', b => { b.innerHTML = legendHTML(); });
@@ -209,7 +209,8 @@ function startPlayer(room, keyStr) {
   }
   function styleSheet(b) {
     const g = myGirl(), n = g ? g.pos || g.num : 1;
-    b.innerHTML = `<div class="stylePrev">${markerPreview(me.style, n, 96)}<p>ככה כולן יראו אותך על המגרש</p></div>
+    const t = team();
+    b.innerHTML = `<div class="stylePrev">${markerPreview(me.style, n, 96)}<p>${t && t.fun ? 'ככה כולן יראו אותך על המגרש' : 'נשמר אצל המאמן. כשהוא יפעיל עיצוב אישי, כולן יראו אותך ככה'}</p></div>
       <div class="sec">צורה</div><div class="shapes">${Object.entries(SHAPES).map(([k, s]) => `<button data-sh="${k}" class="${me.style.shape === k ? 'on' : ''}">${markerPreview({ shape: k, color: me.style.color }, n, 40)}<span>${esc(s.name)}</span></button>`).join('')}</div>
       <div class="sec">צבע</div><div class="colors">${FUN_COLORS.map(c => `<button data-co="${c}" class="${me.style.color === c ? 'on' : ''}" aria-label="צבע"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>`;
     b.querySelectorAll('[data-sh]').forEach(el => el.onclick = () => { me.style.shape = el.dataset.sh; store.set('cb.me', me); hello(); refreshSheet(); });
@@ -281,7 +282,7 @@ function startPlayer(room, keyStr) {
   }
   function hello() {
     if (!joined) return;
-    link && link.pub('who/' + me.id, JSON.stringify({ name: me.name, rid: me.rid || null, style: me.style, t: Date.now() }), true);
+    link && link.pub('who/' + me.id, JSON.stringify({ name: me.name, rid: me.rid || null, reg: me.reg || null, style: me.style, t: Date.now() }), true);
   }
   // Listen from the start, so the team list is there for the join screen.
   link = Net.Link(room, {
@@ -293,31 +294,50 @@ function startPlayer(room, keyStr) {
   setInterval(hello, 25000);
   addEventListener('pagehide', () => link && joined && link.pub('who/' + me.id, '', true));
 
-  function enter() {
+  function enter(firstTime) {
     joined = true; ME_RID = me.rid || null; store.set('cb.me', me);
     $('stage').hidden = false; under.innerHTML = '';
     if (board) showStep(board.step, {});
     header(); footer(); body(); hello(); celebrate();
+    if (firstTime) openSheet('העיצוב שלי', styleSheet);
   }
+  let signUp = false;
+  const POS = ['רכזת', 'קלעית', 'פורוורד', 'פאוור', 'סנטרית'];
   function joinScreen() {
     if (joined) return;
+    const roster = ((team() && team().roster) || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
+    // already signed up on this phone: straight in
+    if (me.rid && (roster.some(g => g.id === me.rid) || me.reg)) { enter(false); return; }
     $('stage').hidden = true;
     top.innerHTML = ''; bottom.innerHTML = '';
-    const roster = ((team() && team().roster) || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
+    const form = signUp || !roster.length;
     under.innerHTML = `<form class="join" id="joinF"><div class="crest">הכ"א</div><h1>לוח המאמן</h1>
-      <p>${roster.length ? 'הפועל כפר האורנים. מי את? געי בשם שלך.' : 'הפועל כפר האורנים. כתבי את השם שלך ותראי כל מה שהמאמן מסמן, בזמן אמת.'}</p>
-      ${roster.length ? `<div class="roster">${roster.map(g => `<button type="button" data-rid="${esc(g.id)}" class="${me.rid === g.id ? 'on' : ''}"><b>${esc(g.num)}</b>${esc(g.name)}</button>`).join('')}</div><p class="small">לא ברשימה?</p>` : ''}
-      <input id="nm" maxlength="24" autocomplete="given-name" placeholder="השם שלך" value="${roster.length ? '' : esc(me.name)}"><div id="nmErr" style="color:#ff7b7b;font-size:14px"></div><button class="pri">כניסה</button>
+      ${form ? `<p>${roster.length ? 'ברוכה הבאה! ספרי לנו מי את, פעם אחת וזהו.' : 'הפועל כפר האורנים. ספרי לנו מי את, פעם אחת וזהו, ואז תעצבי לעצמך סימון משלך.'}</p>
+        <div class="form"><label>השם שלך<input id="nm" maxlength="20" autocomplete="given-name" placeholder="שם פרטי" value="${esc(me.name)}"></label>
+        <label>מספר חולצה (אם את יודעת)<input id="nnum" inputmode="numeric" maxlength="2" placeholder="למשל 7"></label>
+        <label>עמדה (אם את יודעת)<select id="npos"><option value="">לא יודעת</option>${POS.map((n, i) => `<option value="${i + 1}">${i + 1} · ${n}</option>`).join('')}</select></label></div>
+        <div id="nmErr" style="color:#ff7b7b;font-size:14px"></div><button class="pri">כניסה</button>
+        ${roster.length ? '<button type="button" id="backList" class="ghost">חזרה לרשימה</button>' : ''}`
+      : `<p>הפועל כפר האורנים. מי את? געי בשם שלך.</p>
+        <div class="roster">${roster.map(g => `<button type="button" data-rid="${esc(g.id)}"><b>${esc(g.num || '·')}</b>${esc(g.name)}</button>`).join('')}</div>
+        <button type="button" id="imNew">אני לא ברשימה, אני חדשה</button>`}
       ${!board ? '<p class="small">מתחברת ללוח…</p>' : ''}</form>`;
     under.querySelectorAll('[data-rid]').forEach(el => el.onclick = () => {
       const g = roster.find(x => x.id === el.dataset.rid);
-      me.rid = g.id; me.name = g.name; enter();
+      me.rid = g.id; me.name = g.name; me.reg = null; enter(false);
     });
+    if ($('imNew')) $('imNew').onclick = () => { signUp = true; joinScreen(); };
+    if ($('backList')) $('backList').onclick = () => { signUp = false; joinScreen(); };
     $('joinF').onsubmit = e => {
       e.preventDefault();
-      const n = $('nm').value.trim();
-      if (!n) { $('nmErr').textContent = roster.length ? 'געי בשם שלך למעלה או כתבי אותו' : 'צריך לכתוב שם'; return; }
-      me.name = n; me.rid = null; enter();
+      if (!form) return;
+      const n = $('nm').value.trim().slice(0, 20);
+      if (!n) { $('nmErr').textContent = 'צריך לכתוב שם'; return; }
+      const same = roster.find(g => g.name.trim() === n);
+      if (same) { me.rid = same.id; me.name = same.name; me.reg = null; enter(false); return; }
+      me.name = n; me.rid = 'g' + me.id.slice(0, 12);
+      me.reg = { name: n, num: $('nnum').value.replace(/\D/g, '').slice(0, 2), pos: +$('npos').value || 0 };
+      enter(true);
     };
   }
   Net.Keys.importPub(keyStr).then(k => { pubKey = k; pending.splice(0).forEach(([s, t]) => onMsg(s, t)); }, () => toast('הקישור לא תקין, בקשי מהמאמן קישור חדש'));
@@ -406,7 +426,21 @@ function startCoach() {
           const id = sub.slice(4);
           if (!text) delete girls[id];
           else try {
-            const g = JSON.parse(text), rid = typeof g.rid === 'string' && S.team.roster.some(x => x.id === g.rid) ? g.rid : null;
+            const g = JSON.parse(text);
+            let rid = typeof g.rid === 'string' && S.team.roster.some(x => x.id === g.rid) ? g.rid : null;
+            const reg = g.reg;
+            if (reg && typeof g.rid === 'string' && /^g[a-z0-9]{4,24}$/.test(g.rid) && typeof reg.name === 'string' && reg.name.trim()) {
+              const v = { name: reg.name.trim().slice(0, 20), num: String(reg.num || '').replace(/\D/g, '').slice(0, 2), pos: Math.max(0, Math.min(5, +reg.pos || 0)) };
+              const known = S.team.roster.find(x => x.id === g.rid);
+              if (!known) {
+                if (S.team.roster.length < 40) {
+                  S.team.roster.push(Object.assign({ id: g.rid, self: true }, v));
+                  if (v.pos && !S.team.lineup[v.pos]) S.team.lineup[v.pos] = g.rid;
+                  rid = g.rid; save(); send();
+                  if (+g.t > Date.now() - 120000) toast(v.name + ' הצטרפה לקבוצה');
+                }
+              } else if (!known.edited) { Object.assign(known, v); save(); }
+            }
             girls[id] = { name: String(g.name || '').slice(0, 24), rid, t: +g.t || 0 };
             const st = g.style;
             if (rid && st && SHAPES[st.shape] && FUN_COLORS.includes(st.color)) {
@@ -899,17 +933,17 @@ function startCoach() {
     const opt = (pos) => `<option value="">—</option>` + R.map(g => `<option value="${esc(g.id)}" ${t.lineup[pos] === g.id ? 'selected' : ''}>${esc(g.num ? '#' + g.num + ' ' : '')}${esc(g.name)}</option>`).join('');
     b.innerHTML = `
       <div class="toggle"><div><b>"זו את!"</b><small>כל בת בוחרת את עצמה מהרשימה, והעיגול שלה מאיר אצלה בטלפון. השמות מופיעים מתחת לעיגולים</small></div><button id="tNames" class="${t.names ? 'on' : ''}">${t.names ? 'פועל' : 'כבוי'}</button></div>
-      <div class="toggle"><div><b>עיצוב אישי</b><small>הבנות בוחרות צורה וצבע לסימון שלהן: כוכב, לב, ברק, כתר…</small></div><button id="tFun" class="${t.fun ? 'on' : ''}">${t.fun ? 'פועל' : 'כבוי'}</button></div>
+      <div class="toggle"><div><b>להראות את העיצוב האישי</b><small>כל בת מעצבת לעצמה סימון (כוכב, לב, ברק, כתר…) והוא נשמר אצלך. כשזה פועל, כולן רואות אותו על המגרש</small></div><button id="tFun" class="${t.fun ? 'on' : ''}">${t.fun ? 'פועל' : 'כבוי'}</button></div>
       <div class="sec">החמישייה על המגרש (מי היא כל עיגול)</div>
       <div class="lineup">${[1, 2, 3, 4, 5].map(n => `<label><span class="pn">${n}</span><select data-pos="${n}">${opt(n)}</select></label>`).join('')}</div>
       <div class="sec">הבנות בקבוצה (${R.length})</div>
       <div class="list">${R.length ? R.map(g => {
         const st = t.styles[g.id], isStar = t.star && t.star.rid === g.id;
         return `<div class="item">${st && t.fun ? markerPreview(st, g.pos, 34) : `<span class="numB">${esc(g.num || '?')}</span>`}
-          <div class="grow" style="padding-top:4px">${esc(g.name)}<small>עמדה ${esc(g.pos)}${g.num ? ' · חולצה ' + esc(g.num) : ''}</small></div>
+          <div class="grow" style="padding-top:4px">${esc(g.name)}<small>${g.pos ? 'עמדה ' + esc(g.pos) : 'בלי עמדה'}${g.num ? ' · חולצה ' + esc(g.num) : ''}${g.self ? ' · נרשמה לבד' : ''}</small></div>
           <button data-star="${esc(g.id)}" class="${isStar ? 'on' : ''}" aria-label="כוכבת האימון">★</button>
           <button data-edit="${esc(g.id)}" aria-label="עריכה">✎</button></div>`;
-      }).join('') : '<p class="wait">עוד אין בנות ברשימה. הוסף אותן פעם אחת, וכל אחת תבחר את עצמה בכניסה</p>'}</div>
+      }).join('') : '<p class="wait">עוד אין בנות ברשימה. כשבת נכנסת בפעם הראשונה היא נרשמת לבד ומופיעה כאן. אפשר גם להוסיף ידנית</p>'}</div>
       <div class="btns"><button class="pri" id="tAdd">+ הוסף שחקנית</button>${t.star ? '<button id="tUnstar">בטל כוכבת</button>' : ''}</div>
       <p class="wait">★ = כוכבת האימון: אצלה בטלפון קופצת חגיגה, וכולן רואות כוכב על העיגול שלה</p>`;
     $('tNames').onclick = () => { t.names = !t.names; teamChanged(); };
@@ -929,7 +963,7 @@ function startCoach() {
     b.querySelectorAll('[data-edit]').forEach(el => el.onclick = async () => {
       const g = t.roster.find(x => x.id === el.dataset.edit);
       const act = await dialog(g.name, '', [{ label: 'ערוך', value: 'e', cls: 'pri' }, { label: 'הסר מהקבוצה', value: 'd', cls: 'danger' }, { label: 'סגור', value: null }]);
-      if (act === 'e') { const v = await girlDlg(g); if (v) { Object.assign(g, v); teamChanged(); } }
+      if (act === 'e') { const v = await girlDlg(g); if (v) { Object.assign(g, v, { edited: true }); teamChanged(); } }
       if (act === 'd' && await confirmDlg('להסיר את ' + g.name + '?', 'היא תצא מהרשימה ומהחמישייה.', 'הסר')) {
         t.roster = t.roster.filter(x => x.id !== g.id);
         for (const k in t.lineup) if (t.lineup[k] === g.id) delete t.lineup[k];

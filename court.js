@@ -25,25 +25,43 @@ const LOOKS = {
   }
 };
 
-function courtSVG(L) {
+// One basket end (paint, arcs, lane marks), basket at the top, drawn in half-court units.
+function endSVG(L) {
   const s = `stroke="${L.line}" stroke-width="0.7" fill="none"`;
-  let planks = '';
-  if (L.planks) for (let y = 7; y < 146; y += 7) planks += `<line x1="-6" y1="${y}" x2="156" y2="${y}" stroke="${L.planks}" stroke-width="0.35"/>`;
   const paintFill = L.paint === 'none' ? 'none' : L.paint;
-  const title = L.title
-    ? `<text x="75" y="133" text-anchor="middle" font-size="6" font-weight="700" fill="${L.line}" font-family="Rubik,sans-serif">${L.title}</text>
-       <rect x="-6" y="-6" width="162" height="3.4" fill="${L.line}"/><rect x="-6" y="142.6" width="162" height="3.4" fill="${L.line}"/>`
-    : '';
-  return `<rect x="-6" y="-6" width="162" height="152" fill="${L.floor}"/>${planks}
-  <rect x="0" y="0" width="150" height="140" ${s}/>
-  <rect x="50.5" y="0" width="49" height="58" fill="${paintFill}" ${L.paint === 'none' ? '' : 'fill-opacity="' + (L.title ? 0.9 : 1) + '"'} stroke="${L.paintLine}" stroke-width="0.7"/>
+  // lane marks along both sides of the paint: a tick, the block, then the 1st-4th spaces
+  let lane = '';
+  for (const [x0, x1] of [[50.5, 48], [99.5, 102]]) {
+    for (const y of [17.5, 31, 39.5, 48]) lane += `<line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" stroke="${L.line}" stroke-width="0.7"/>`;
+    lane += `<rect x="${Math.min(x0, x1)}" y="18.5" width="2.5" height="4" fill="${L.line}"/>`;
+  }
+  return `<rect x="50.5" y="0" width="49" height="58" fill="${paintFill}" ${L.paint === 'none' ? '' : 'fill-opacity="' + (L.title ? 0.9 : 1) + '"'} stroke="${L.paintLine}" stroke-width="0.7"/>
+  ${lane}
   <path d="M57 58 A18 18 0 0 0 93 58" ${s}/>
   <path d="M57 58 A18 18 0 0 1 93 58" stroke="${L.paintLine}" stroke-width="0.7" fill="none" stroke-dasharray="2 2"/>
   <path d="M9 0 V29.9 A67.5 67.5 0 0 0 141 29.9 V0" ${s}/>
   <path d="M62.5 15.75 A12.5 12.5 0 0 0 87.5 15.75" stroke="${L.paintLine}" stroke-width="0.7" fill="none"/>
-  <path d="M57 140 A18 18 0 0 1 93 140" ${s}/>
   <line x1="66" y1="12" x2="84" y2="12" stroke="${L.paintLine}" stroke-width="1.1"/>
-  <circle cx="75" cy="15.75" r="2.25" fill="none" stroke="${L.rim}" stroke-width="0.8"/>
+  <circle cx="75" cy="15.75" r="2.25" fill="none" stroke="${L.rim}" stroke-width="0.8"/>`;
+}
+// Half court: 150 x 140. Full court (lengthwise): 150 x 280, our basket at the top.
+function courtSVG(L, full) {
+  const H = full ? 280 : 140, s = `stroke="${L.line}" stroke-width="0.7" fill="none"`;
+  let planks = '';
+  if (L.planks) for (let y = 7; y < H + 6; y += 7) planks += `<line x1="-6" y1="${y}" x2="156" y2="${y}" stroke="${L.planks}" stroke-width="0.35"/>`;
+  const tx = (y, rot) => `<text x="75" y="${y}" text-anchor="middle" font-size="6" font-weight="700" fill="${L.line}" font-family="Rubik,sans-serif"${rot ? ` transform="rotate(180 75 ${y - 2})"` : ''}>${L.title}</text>`;
+  const title = L.title
+    ? (full ? tx(112) + tx(172, true) : tx(133)) +
+      `<rect x="-6" y="-6" width="162" height="3.4" fill="${L.line}"/><rect x="-6" y="${H + 2.6}" width="162" height="3.4" fill="${L.line}"/>`
+    : '';
+  const middle = full
+    ? `<line x1="0" y1="140" x2="150" y2="140" ${s}/><circle cx="75" cy="140" r="18" ${s}/>${L.title ? `<circle cx="75" cy="140" r="18" fill="${L.paint}" fill-opacity="0.12"/>` : ''}`
+    : `<path d="M57 140 A18 18 0 0 1 93 140" ${s}/>`;
+  return `<rect x="-6" y="-6" width="162" height="${H + 12}" fill="${L.floor}"/>${planks}
+  <rect x="0" y="0" width="150" height="${H}" ${s}/>
+  ${endSVG(L)}
+  ${full ? `<g transform="translate(0 280) scale(1 -1)">${endSVG(L)}</g>` : ''}
+  ${middle}
   ${title}`;
 }
 
@@ -244,6 +262,19 @@ function sampleDrills() {
           marks: [M('screen', [[98, 62], [90, 74], [84, 84]]), M('cut', [[75, 92], [88, 82], [96, 60], [86, 30]])] },
         { tokens: [T('o', 1, 86, 30), T('o', 4, 52, 62), T('o', 5, 84, 84), T('o', 2, 12, 10), T('o', 3, 138, 10), T('ball', 0, 56, 58)],
           marks: [M('pass', [[52, 62], [70, 46], [84, 33]])] }
+      ]
+    },
+    {
+      id: uid(), name: 'מתפרצת 3 על 2 (מגרש מלא)', court: 'full', notes: '5 לוקחת ריבאונד ומוסרת מהר ל-1 בצד. 1 מכדררת באמצע, 2 ו-3 רצות בקווים. 1 מוסרת למי שפנויה.',
+      steps: [
+        { tokens: [T('o', 5, 75, 250), T('o', 1, 118, 236), T('o', 2, 30, 210), T('o', 3, 120, 205), T('o', 4, 60, 225), T('ball', 0, 79, 246)],
+          marks: [M('pass', [[75, 250], [100, 246], [114, 239]])] },
+        { tokens: [T('o', 5, 75, 250), T('o', 1, 118, 236), T('o', 2, 30, 210), T('o', 3, 120, 205), T('o', 4, 60, 225), T('ball', 0, 122, 232)],
+          marks: [M('dribble', [[118, 236], [95, 190], [76, 110], [75, 70]]), M('cut', [[30, 210], [18, 150], [16, 70], [30, 40]]), M('cut', [[120, 205], [132, 150], [134, 70], [120, 40]])] },
+        { tokens: [T('o', 5, 75, 250), T('o', 1, 75, 70), T('o', 2, 30, 40), T('o', 3, 120, 40), T('o', 4, 60, 225), T('ball', 0, 79, 66)],
+          marks: [M('pass', [[75, 70], [55, 58], [35, 44]]), M('cut', [[75, 250], [75, 180], [75, 130]])] },
+        { tokens: [T('o', 5, 75, 130), T('o', 1, 75, 70), T('o', 2, 30, 40), T('o', 3, 120, 40), T('o', 4, 60, 225), T('ball', 0, 34, 36)],
+          marks: [M('dribble', [[30, 40], [45, 28], [60, 20]]), M('shot', [[60, 20], [72, 16.5]])] }
       ]
     },
     {

@@ -14,15 +14,17 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 // ---------- shared drawing ----------
-let lookId = null, L = LOOKS.club;
+let lookId = null, L = LOOKS.club, fullCourt = false;
 const disp = {};          // displayed token positions (for smooth motion)
 let shownTokens = [], shownMarks = [], animId = 0;
 
-function setLook(id) {
+function setLook(id, full) {
   if (!LOOKS[id]) id = 'club';
-  if (id === lookId) return;
-  lookId = id; L = LOOKS[id];
-  gCourt.innerHTML = courtSVG(L);
+  full = !!full;
+  if (id === lookId && full === fullCourt) return;
+  lookId = id; L = LOOKS[id]; fullCourt = full;
+  svg.setAttribute('viewBox', full ? '-6 -6 162 292' : '-6 -6 162 152');
+  gCourt.innerHTML = courtSVG(L, full);
   document.documentElement.style.setProperty('--acc', L.ui);
   document.querySelector('meta[name=theme-color]').setAttribute('content', L.ui);
 }
@@ -96,7 +98,7 @@ function showStep(step, opt) {
 function toBoard(ev) {
   const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
   const p = pt.matrixTransform(svg.getScreenCTM().inverse());
-  return [Math.max(-5, Math.min(155, p.x)), Math.max(-5, Math.min(145, p.y))];
+  return [Math.max(-5, Math.min(155, p.x)), Math.max(-5, Math.min(fullCourt ? 285 : 145, p.y))];
 }
 function pinSVG(q, mine) {
   const c = q.done ? '#7a828c' : (mine ? L.ui : '#ff3b3b');
@@ -192,8 +194,8 @@ function startPlayer(room, keyStr) {
       const b = JSON.parse(m.p);
       if (b.t <= lastT) return;
       lastT = b.t;
-      const first = !board, changedDrill = board && (board.title !== b.title);
-      board = b; setLook(b.look);
+      const first = !board, changedDrill = board && (board.title !== b.title || board.court !== b.court);
+      board = b; setLook(b.look, b.court === 'full');
       showStep(b.step, { animate: !first && !changedDrill, dur: b.dur || 900 });
       header(); footer(); body();
     } else if (sub.startsWith('qa/')) {
@@ -255,7 +257,8 @@ function startCoach() {
   const save = () => store.set('cb.state', S);
   const drill = () => S.drills.find(d => d.id === S.cur) || S.drills[0];
   const step = () => { const d = drill(); S.step = Math.max(0, Math.min(S.step, d.steps.length - 1)); return d.steps[S.step]; };
-  setLook(S.look);
+  const view = () => setLook(S.look, drill().court === 'full');
+  view();
 
   // ----- change, undo, save, broadcast -----
   function before() { undo.push(JSON.stringify({ cur: S.cur, step: S.step, d: drill() })); if (undo.length > 60) undo.shift(); redo = []; }
@@ -267,12 +270,12 @@ function startCoach() {
     S.cur = s.cur; S.step = s.step; sel = selMark = null;
     changed(false);
   }
-  function changed(animate) { save(); showStep(step(), { animate, sel, selMark }); header(); stepsBar(); send(); }
+  function changed(animate) { save(); view(); showStep(step(), { animate, sel, selMark }); header(); stepsBar(); send(); }
 
   let sendT = null, lastSent = null;
   function payload() {
     const d = drill();
-    return { t: Date.now(), live: S.live, look: S.look, legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: playing ? 1100 : 700 };
+    return { t: Date.now(), live: S.live, look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: playing ? 1100 : 700 };
   }
   function send(now) {
     clearTimeout(sendT);
@@ -367,6 +370,7 @@ function startCoach() {
         <button class="act" id="aUndo">↶ בטל</button><button class="act" id="aRedo">↷ חזור</button>
         <button class="act" id="aColor"><span class="sw" style="background:${S.color || L.ink}"></span>צבע</button>
         <button class="act" id="aClearMarks">נקה ציורים</button><button class="act" id="aClearAll">נקה הכול</button>
+        <button class="act" id="aCourt">${drill().court === 'full' ? 'חצי מגרש' : 'מגרש מלא'}</button>
         <button class="act" id="aReset">שחקניות למקום</button>
         <button class="act" id="aLook">מראה</button><button class="act" id="aLegend">מקרא</button>
       </div>`;
@@ -405,6 +409,14 @@ function startCoach() {
       changed(true);
     };
     $('aLook').onclick = () => openSheet('מראה המגרש', lookSheet);
+    $('aCourt').onclick = () => {
+      before();
+      const d = drill(), full = d.court !== 'full';
+      d.court = full ? 'full' : 'half';
+      if (!full) for (const st of d.steps) { for (const t of st.tokens) t.y = Math.min(t.y, 138); st.marks = st.marks.filter(m => m.pts ? m.pts.every(p => p[1] < 146) : m.y < 146); }
+      changed(false); toolbar();
+      toast(full ? 'מגרש מלא: הסל שלנו למעלה' : 'חצי מגרש');
+    };
     $('aLegend').onclick = () => openSheet('מקרא', b => {
       b.innerHTML = `<div class="toggle"><div>להראות את המקרא לבנות<small>כשזה פועל, אצלן מופיע כפתור "מקרא"</small></div><button id="lgT" class="${S.legend ? 'on' : ''}">${S.legend ? 'פועל' : 'כבוי'}</button></div>` + legendHTML();
       $('lgT').onclick = () => { S.legend = !S.legend; save(); send(); refreshSheet(); };
@@ -604,7 +616,8 @@ function startCoach() {
     $('dNew').onclick = async () => {
       const name = await ask('תרגיל חדש', 'איך קוראים לתרגיל?', '');
       if (!name) return;
-      const n = { id: uid(), name, notes: '', steps: [{ tokens: [[75, 88], [20, 52], [130, 52], [14, 10], [136, 10]].map((p, i) => ({ id: 'o' + (i + 1), type: 'o', n: i + 1, x: p[0], y: p[1] })).concat([{ id: 'ball0', type: 'ball', n: 0, x: 79, y: 84 }]), marks: [] }] };
+      const court = await dialog('איזה מגרש?', '', [{ label: 'חצי מגרש', value: 'half', cls: 'pri' }, { label: 'מגרש מלא', value: 'full' }]);
+      const n = { id: uid(), name, notes: '', court: court || 'half', steps: [{ tokens: [[75, 88], [20, 52], [130, 52], [14, 10], [136, 10]].map((p, i) => ({ id: 'o' + (i + 1), type: 'o', n: i + 1, x: p[0], y: p[1] })).concat([{ id: 'ball0', type: 'ball', n: 0, x: 79, y: 84 }]), marks: [] }] };
       S.drills.push(n); S.cur = n.id; S.step = 0; undo = []; redo = [];
       for (const k in disp) delete disp[k];
       changed(false); closeSheet(); toast('התרגיל נשמר אוטומטית בכל שינוי');
@@ -684,7 +697,7 @@ function startCoach() {
   }
   function lookSheet(b) {
     b.innerHTML = `<div class="looks">${Object.entries(LOOKS).map(([id, l]) => `<button data-look="${id}" class="${id === S.look ? 'on' : ''}"><svg viewBox="-6 -6 162 152">${courtSVG(l)}</svg>${esc(l.name)}</button>`).join('')}</div><p class="wait">הבנות רואות את אותו מראה כמוך</p>`;
-    b.querySelectorAll('[data-look]').forEach(el => el.onclick = () => { S.look = el.dataset.look; setLook(S.look); save(); showStep(step(), { sel, selMark }); toolbar(); send(); pins(); refreshSheet(); });
+    b.querySelectorAll('[data-look]').forEach(el => el.onclick = () => { S.look = el.dataset.look; view(); save(); showStep(step(), { sel, selMark }); toolbar(); send(); pins(); refreshSheet(); });
   }
 
   // ----- start -----

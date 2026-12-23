@@ -1,10 +1,10 @@
 // Coach board: the coach's side (plan, draw, broadcast) and the girls' side (watch, legend, ask).
 'use strict';
 {
-const { LOOKS, courtSVG, markSVG, TOOLS, LEGEND, GROUPS, SHAPES, FUN_COLORS, POINT_MARKS, iconSVG, ballSVG, sampleDrills, uid, esc, resample } = window.Court;
+const { FAKE_KINDS, LOOKS, courtSVG, markSVG, TOOLS, LEGEND, GROUPS, SHAPES, FUN_COLORS, POINT_MARKS, iconSVG, ballSVG, sampleDrills, uid, esc, resample } = window.Court;
 const $ = id => document.getElementById(id);
 const svg = $('board'), gCourt = $('gCourt'), gMarks = $('gMarks'), gDraft = $('gDraft'), gTokens = $('gTokens'), gPins = $('gPins');
-const LINE_TOOLS = ['cut', 'dribble', 'pass', 'screen', 'handoff', 'shot', 'pen', 'zone', 'guard', 'help', 'switch', 'double', 'closeout'];
+const LINE_TOOLS = ['vcut', 'cut', 'dribble', 'pass', 'screen', 'handoff', 'shot', 'pen', 'zone', 'guard', 'help', 'switch', 'double', 'closeout'];
 const COLORS = [null, '#d6262b', '#1d4ed8', '#ffd23f', '#16a34a', '#111111', '#ffffff'];
 const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -650,7 +650,7 @@ function startCoach() {
     const lines = cur.marks.filter(m => m.pts && m.pts.length > 1);
     // 1) movement: runs, dribbles, screens
     for (const m of lines) {
-      if (!['cut', 'dribble', 'screen'].includes(m.type)) continue;
+      if (!['cut', 'vcut', 'dribble', 'screen'].includes(m.type)) continue;
       const w = who(m.pts[0], 8); if (!w) continue;
       const e = m.pts[m.pts.length - 1]; w.x = +e[0].toFixed(1); w.y = +e[1].toFixed(1);
     }
@@ -739,6 +739,19 @@ function startCoach() {
     }
     if (tool === 'cone') {
       before(); step().marks.push({ id: uid(), type: 'cone', x: +p[0].toFixed(1), y: +p[1].toFixed(1) }); changed(false); return;
+    }
+    if (tool === 'fake') {
+      const on = hitToken(p, ['o', 'x']);
+      const at = on ? [on.x - 10, on.y - 2] : p;
+      const ballT = step().tokens.find(t => t.type === 'ball');
+      const hasBall = !!(on && ballT && Math.hypot(ballT.x - on.x, ballT.y - on.y) < 9);
+      dialog('איזו הטעיה?', '', FAKE_KINDS.map(([k, n]) => ({ label: n, value: k })).concat([{ label: 'לכתוב לבד', value: '_own' }, { label: 'ביטול', value: null }])).then(async k => {
+        if (!k) return;
+        let text;
+        if (k === '_own') { text = await ask('הטעיה', 'מה ההטעיה? למשל: הטעיה שמאלה, פורצת ימינה', ''); if (!text) return; }
+        before(); step().marks.push({ id: uid(), type: 'fake', kind: k === '_own' ? 'own' : k, text: text ? text.slice(0, 30) : undefined, ball: !on, x: +at[0].toFixed(1), y: +Math.max(-3, at[1]).toFixed(1), color: S.color || undefined }); changed(false);
+      });
+      return;
     }
     if (tool === 'num') {
       const n = step().marks.filter(m => m.type === 'num').reduce((a, m) => Math.max(a, m.n || 0), 0) + 1;

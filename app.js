@@ -138,6 +138,19 @@ function showStep(step, opt) {
   const my = ++animId;
   gMarks.style.opacity = ''; gMarks.classList.remove('appear');
   if (!plans.length) { drawMarks(step.marks, o.selMark); drawTokens(o.sel); return; }
+  if (o.live) {   // a live edit by the coach: glide straight there, the arrows stay put
+    drawMarks(step.marks, o.selMark);
+    const t0 = performance.now(), dur = 160;
+    const f = now => {
+      if (my !== animId) return;
+      const k = Math.min(1, (now - t0) / dur);
+      for (const p of plans) disp[p.id] = { x: p.from.x + (p.to.x - p.from.x) * k, y: p.from.y + (p.to.y - p.from.y) * k };
+      drawTokens(o.sel);
+      if (k < 1) requestAnimationFrame(f);
+    };
+    requestAnimationFrame(f);
+    return;
+  }
   // Move along the old arrows while they fade, then a clean court, then the new arrows appear.
   drawMarks(prevMarks.filter(m => m.pts), null);
   const dur = Math.max(o.dur || 900, Math.min(4200, longest * 16)), t0 = performance.now();
@@ -449,8 +462,16 @@ function startPlayer(room, keyStr) {
       if (b.t <= lastT) return;
       lastT = b.t;
       const first = !board, changedDrill = board && (board.title !== b.title || board.court !== b.court);
-      board = b; TEAM = b.team || null;
-      if (!practice) { setLook(b.look, b.court === 'full'); showStep(b.step, { animate: !first && !changedDrill, dur: b.dur || 900 }); }
+      TEAM = b.team || null;
+      const prev = board;
+      board = b;
+      if (!practice) {
+        setLook(b.look, b.court === 'full');
+        const newStep = !prev || prev.si !== b.si || changedDrill;
+        const same = prev && !newStep && JSON.stringify(prev.step) === JSON.stringify(b.step);
+        if (!same) showStep(b.step, newStep ? { animate: !first && !changedDrill, dur: b.dur || 900 } : { animate: true, live: true });
+        gDraft.innerHTML = b.draft && b.live ? markSVG(b.draft, L) : '';
+      }
       if (b.quiz && myAns && myAns.qid !== b.quiz.id) myAns = null;
       if (b.quiz && b.quiz.res) quizResult();
       if (!joined) { const k = JSON.stringify((b.team && b.team.roster) || []); if (k !== rosterKey) { rosterKey = k; joinScreen(); } return; }
@@ -592,14 +613,18 @@ function startCoach() {
   let sendT = null, lastSent = null;
   function payload() {
     const d = drill();
-    return { t: Date.now(), live: S.live, teamName: curT().name, quiz: quizPayload(), team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: 1100 };
+    return { t: Date.now(), live: S.live, teamName: curT().name, quiz: quizPayload(), team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: 1100, draft: liveDraft() };
+  }
+  function liveDraft() {
+    if (!drag || drag.kind !== 'line' || drag.pts.length < 2) return null;
+    return { type: tool, color: S.color || undefined, pts: drag.pts.filter((p, i, a) => i % 2 === 0 || i === a.length - 1).map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]) };
   }
   function teamPayload() {
     const t = S.team;
     return { roster: t.roster.map(g => ({ id: g.id, name: g.name, num: g.num, pos: g.pos })), lineup: t.lineup, styles: t.fun ? t.styles : {}, fun: !!t.fun, names: !!t.names, star: t.star, chant: t.chant || '' };
   }
   function send(now) {
-    clearTimeout(sendT);
+    if (now) clearTimeout(sendT);
     const go = async () => {
       if (!link || !keys) return;
       let p;
@@ -608,7 +633,8 @@ function startCoach() {
       const text = JSON.stringify(p);
       link.pub('board', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
     };
-    if (now) go(); else sendT = setTimeout(go, 110);
+    if (now) { sendT = null; go(); }
+    else if (!sendT) sendT = setTimeout(() => { sendT = null; go(); }, 60);
   }
   async function answer(q, reply, done) {
     q.reply = reply || q.reply; q.done = done || q.done;
@@ -1138,7 +1164,7 @@ function startCoach() {
       disp[drag.t.id] = { x: drag.t.x, y: drag.t.y }; drawTokens(sel); send();
     } else if (drag.kind === 'line') {
       const last = drag.pts[drag.pts.length - 1];
-      if (dist(last, p) > 1.2) { drag.pts.push(p); gDraft.innerHTML = markSVG({ type: tool, pts: drag.pts, color: S.color }, L); }
+      if (dist(last, p) > 1.2) { drag.pts.push(p); gDraft.innerHTML = markSVG({ type: tool, pts: drag.pts, color: S.color }, L); if (S.live) send(); }
     }
   });
   const endDrag = e => {

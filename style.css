@@ -24,7 +24,7 @@ h2 { font-size: 19px; font-weight: 500; margin: 0; }
 @keyframes blink { 50% { opacity: .35; } }
 .badge { background: #ff3b3b; color: #fff; border-radius: 9px; font-size: 12px; padding: 0 6px; line-height: 18px; }
 
-#stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 6px; overflow: hidden; }
+#stage { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 6px; overflow: hidden; }
 #board { width: 100%; height: 100%; max-height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; display: block; }
 #board text { pointer-events: none; }
 #under { padding: 0 10px; }
@@ -145,3 +145,16 @@ input[type=search] { margin-bottom: 8px; }
 #gMarks.appear { animation: marksIn .5s ease-out; }
 @keyframes marksIn { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { #gMarks.appear { animation: none; } }
+
+/* quick tools beside the court */
+#quick { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); display: flex; gap: 5px; z-index: 3; }
+body.full #quick { top: 50%; left: 4px; transform: translateY(-50%); flex-direction: column; }
+#quick button { width: 50px; min-height: 46px; padding: 3px 0; border-radius: 12px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  background: rgba(20,22,26,.82); border: 1px solid rgba(255,255,255,.14); color: #fff; backdrop-filter: blur(4px); }
+#quick button b { font-size: 19px; line-height: 1; font-weight: 400; }
+#quick button span { font-size: 10.5px; line-height: 1.1; }
+#quick button.on { background: var(--acc); border-color: var(--acc); }
+#stage:has(> #quick) { padding-top: 56px; }
+body.full #stage:has(> #quick) { padding-top: 0; padding-left: 58px; }
+/* bigger court: hide the long toolbars, keep the steps */
+body.big #catRow, body.big #toolRow, body.big #actRow, body.big #desc, body.big #under { display: none !important; }

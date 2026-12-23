@@ -14,7 +14,18 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 
 // ---------- shared drawing ----------
-let lookId = null, L = LOOKS.club, fullCourt = false;
+let lookId = null, L = LOOKS.club, fullCourt = false, zoomPart = 'all';
+const VIEWS = { half: '-6 -6 162 152', all: '-6 -6 162 292', ours: '-6 -6 162 152', theirs: '-6 134 162 152' };
+function applyView() {
+  if (!fullCourt) return svg.setAttribute('viewBox', VIEWS.half);
+  if (zoomPart === 'all') return svg.setAttribute('viewBox', VIEWS.all);
+  // zoomed: fill the width and show as much of that half as the screen allows
+  const r = svg.getBoundingClientRect();
+  const h = Math.max(152, Math.min(292, r.width > 0 ? 162 * r.height / r.width : 152));
+  const y = zoomPart === 'ours' ? -6 : 286 - h;
+  svg.setAttribute('viewBox', '-6 ' + y.toFixed(1) + ' 162 ' + h.toFixed(1));
+}
+addEventListener('resize', () => applyView());
 const disp = {};          // displayed token positions (for smooth motion)
 // The team: roster, who plays which position, the girls' own markers, star of practice.
 let TEAM = null, ME_RID = null;
@@ -27,7 +38,7 @@ function setLook(id, full) {
   full = !!full;
   if (id === lookId && full === fullCourt) return;
   lookId = id; L = LOOKS[id]; fullCourt = full;
-  svg.setAttribute('viewBox', full ? '-6 -6 162 292' : '-6 -6 162 152');
+  applyView();
   gCourt.innerHTML = courtSVG(L, full);
   document.documentElement.style.setProperty('--acc', L.ui);
   document.querySelector('meta[name=theme-color]').setAttribute('content', L.ui);
@@ -378,7 +389,7 @@ function startCoach() {
   const save = () => store.set('cb.state', S);
   const drill = () => S.drills.find(d => d.id === S.cur) || S.drills[0];
   const step = () => { const d = drill(); S.step = Math.max(0, Math.min(S.step, d.steps.length - 1)); return d.steps[S.step]; };
-  const view = () => setLook(S.look, drill().court === 'full');
+  const view = () => { const f = drill().court === 'full'; if (!f) zoomPart = 'all'; document.body.classList.toggle('full', f); setLook(S.look, f); applyView(); if ($('quick')) quickBar(); };
   view();
 
   // ----- change, undo, save, broadcast -----
@@ -514,6 +525,28 @@ function startCoach() {
     el.classList.toggle('sel', !!extra);
     el.innerHTML = extra || `<b>${esc(t.label)}</b><span>${esc(t.desc)}</span>`;
   }
+  // Always-on quick tools beside the court: move, pen, eraser, undo, zoom and a bigger court.
+  function quickBar() {
+    let q = $('quick');
+    if (!q) { q = document.createElement('div'); q.id = 'quick'; $('stage').appendChild(q); }
+    const full = drill().court === 'full';
+    const zl = { all: 'כל המגרש', ours: 'חצי עליון', theirs: 'חצי תחתון' };
+    q.innerHTML = [['move', '✥', 'הזזה'], ['pen', '✎', 'עט'], ['erase', '⌫', 'מחק']].map(([id, ic, lb]) =>
+      `<button data-q="${id}" class="${tool === id ? 'on' : ''}" aria-label="${lb}"><b>${ic}</b><span>${lb}</span></button>`).join('')
+      + `<button data-q="undo" aria-label="בטל"><b>↶</b><span>בטל</span></button>`
+      + (full ? `<button data-q="zoom" aria-label="זום"><b>⌕</b><span>${zl[zoomPart]}</span></button>` : '')
+      + `<button data-q="big" class="${document.body.classList.contains('big') ? 'on' : ''}" aria-label="מגרש גדול"><b>${document.body.classList.contains('big') ? '⤡' : '⤢'}</b><span>${document.body.classList.contains('big') ? 'כלים' : 'מגרש גדול'}</span></button>`;
+    q.onclick = e => {
+      const b = e.target.closest('[data-q]'); if (!b) return;
+      const k = b.dataset.q;
+      if (k === 'undo') { restore(undo, redo); return; }
+      if (k === 'zoom') { zoomPart = { all: 'ours', ours: 'theirs', theirs: 'all' }[zoomPart]; applyView(); quickBar(); return; }
+      if (k === 'big') { document.body.classList.toggle('big'); quickBar(); applyView(); return; }
+      tool = k; sel = selMark = null;
+      document.querySelectorAll('.tool').forEach(x => x.classList.toggle('on', x.dataset.tool === tool));
+      describe(); showStep(step(), {}); quickBar();
+    };
+  }
   function toolbar() {
     $('bottom').innerHTML = `<div id="steps"></div><div id="desc"></div>
       <div class="cats" id="catRow">${GROUPS.map(g => `<button data-group="${g.id}" class="${g.id === group ? 'on' : ''}">${esc(g.label)}</button>`).join('')}</div>
@@ -531,18 +564,19 @@ function startCoach() {
       $('toolRow').innerHTML = ids.map((id, i) => { const t = TOOLS.find(x => x.id === id); return `${i === 2 ? '<span class="sep"></span>' : ''}<button class="tool ${id === tool ? 'on' : ''}" data-tool="${id}">${iconSVG(id)}<span>${esc(t.label)}</span></button>`; }).join('');
     };
     fillTools();
+    quickBar();
     $('catRow').onclick = e => {
       const b = e.target.closest('[data-group]'); if (!b) return;
       group = b.dataset.group;
       document.querySelectorAll('#catRow button').forEach(x => x.classList.toggle('on', x.dataset.group === group));
       const first = GROUPS.find(g => g.id === group).tools[0];
-      tool = first; sel = selMark = null; fillTools(); describe(); showStep(step(), {});
+      tool = first; sel = selMark = null; fillTools(); describe(); showStep(step(), {}); quickBar();
     };
     $('toolRow').onclick = e => {
       const b = e.target.closest('[data-tool]'); if (!b) return;
       tool = b.dataset.tool; sel = selMark = null;
       document.querySelectorAll('.tool').forEach(x => x.classList.toggle('on', x.dataset.tool === tool));
-      describe(); showStep(step(), { sel, selMark });
+      describe(); showStep(step(), { sel, selMark }); quickBar();
     };
     $('aUndo').onclick = () => restore(undo, redo);
     $('aRedo').onclick = () => restore(redo, undo);

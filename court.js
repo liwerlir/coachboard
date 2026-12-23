@@ -141,6 +141,12 @@ function fakeBadge(x, y, r, c, floor) {
 
 // One mark -> SVG string.
 function markSVG(m, L, extra) {
+  if (m.opt && m.pts && m.pts.length > 1) {
+    const inner = markSVG(Object.assign({}, m, { opt: null }), L, '');
+    const r = resample(m.pts, 1), p = r[Math.max(0, Math.floor(r.length * 0.55))];
+    const col = '#2563eb';
+    return `<g ${extra || ''}><g opacity="0.8">${inner}</g><circle cx="${p[0].toFixed(2)}" cy="${p[1].toFixed(2)}" r="3.3" fill="${col}" stroke="#fff" stroke-width="0.6"/><text x="${p[0].toFixed(2)}" y="${(p[1] + 1.45).toFixed(2)}" font-size="4.2" text-anchor="middle" fill="#fff" font-family="Rubik,sans-serif" font-weight="800">${esc(m.opt)}</text></g>`;
+  }
   const c = m.color || L.ink, ex = extra || '';
   const base = `fill="none" stroke="${c}" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"`;
   if (m.type === 'text') {
@@ -270,6 +276,7 @@ const LEGEND = [
   { k: 'handoff', t: 'מיד ליד', d: 'שני פסים: מוסרים מקרוב' },
   { k: 'shot', t: 'זריקה', d: 'חץ כפול: זורקים לסל' },
   { k: 'vcut', t: 'הטעיה בלי כדור', d: 'קו עם ה: מטעים לכיוון אחד ופורצים לשני' },
+  { k: 'opt', t: 'אופציות א, ב, ג', d: 'עיגול כחול עם אות: מה אפשר לעשות בסוף המהלך. קוראות את ההגנה ובוחרות' },
   { k: 'fake', t: 'הטעיה עם כדור', d: 'ה צהוב עם כדור: מטעים (זריקה, מסירה, ג׳אב) לפני הפעולה' },
   { g: 'הגנה' },
   { k: 'guard', t: 'שמירה צמודה', d: 'קו עם חיבוק: נצמדים ולא נותנים לקבל' },
@@ -298,6 +305,7 @@ function iconSVG(k, L) {
     case 'text': return tok(`<text x="15" y="15" font-size="14" text-anchor="middle" fill="currentColor" font-family="Rubik,sans-serif" font-weight="700">א</text>`);
     case 'erase': return tok(`<path d="M9 15l-3-3 8-8 7 7-5 4z M6 17h18" stroke="currentColor" stroke-width="1.4" fill="none" stroke-linejoin="round"/>`);
     case 'cone': return tok(`<g transform="translate(15 10) scale(2) translate(-15 -10)">${markSVG({ type: 'cone', x: 15, y: 9.5 }, fakeL)}</g>`);
+    case 'opt': return tok(`<path d="M4 15 L20 6" stroke="${c}" stroke-width="1.5" stroke-dasharray="3 2" opacity="0.8"/><circle cx="22" cy="10" r="6" fill="#2563eb" stroke="#fff" stroke-width="1"/><text x="22" y="13.3" font-size="9" text-anchor="middle" fill="#fff" font-family="Rubik,sans-serif" font-weight="800">א</text>`);
     case 'fake': return tok(fakeBadge(13, 10, 7, '#7a5200') + ballSVG(22, 5, 2.6));
     case 'vcut': return tok(`<path d="M3 16 L14 7 L18 12 L27 4" fill="none" stroke="${c}" stroke-width="1.5" stroke-dasharray="5 1.5 1 1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M27 4 l-4.2 0.6 M27 4 l-1.2 4" stroke="${c}" stroke-width="1.5" stroke-linecap="round"/>` + fakeBadge(14, 7, 4, c));
     case 'num': return tok(`<g transform="translate(15 10) scale(2.2) translate(-15 -10)">${markSVG({ type: 'num', x: 15, y: 10, n: 1, color: L ? L.ink : '#888' }, { ink: c, floor: L ? L.floor : '#fff' })}</g>`);

@@ -81,12 +81,15 @@ function drawMarks(marks, selMark) {
 }
 // Find the arrow a token travels along between two steps, so the motion follows the drawing.
 const MOVE_MARKS = ['cut', 'vcut', 'dribble', 'screen'];
-const nextMove = (marks, used, p) => marks.find(m => !used.has(m) && m.pts && m.pts.length > 1 && MOVE_MARKS.includes(m.type) && dist(m.pts[0], p) < 8);
-function travelPath(marks, from, to) {
+const nextMove = (marks, used, p, id) => {
+  const ok = m => !used.has(m) && m.pts && m.pts.length > 1 && MOVE_MARKS.includes(m.type) && !m.opt;
+  return marks.find(m => ok(m) && id && m.who === id && dist(m.pts[0], p) < 12) || marks.find(m => ok(m) && !m.who && dist(m.pts[0], p) < 8);
+};
+function travelPath(marks, from, to, id) {
   if (Math.hypot(from.x - to.x, from.y - to.y) < 1) return null;
   const used = new Set(), path = [[from.x, from.y]];
   let cur = [from.x, from.y], m;
-  while ((m = nextMove(marks, used, cur)) && used.size < 8) {
+  while ((m = nextMove(marks, used, cur, id)) && used.size < 8) {
     used.add(m);
     path.push(...resample(m.pts, 1));
     const e = m.pts[m.pts.length - 1];
@@ -123,7 +126,7 @@ function showStep(step, opt) {
   const plans = step.tokens.map(t => {
     const from = disp[t.id];
     if (!o.animate || !from) { disp[t.id] = { x: t.x, y: t.y }; return null; }
-    return { id: t.id, from: { ...from }, to: t, path: travelPath(prevMarks, from, t) };
+    return { id: t.id, from: { ...from }, to: t, path: travelPath(prevMarks, from, t, t.id) };
   }).filter(Boolean);
   for (const k in disp) if (!step.tokens.some(t => t.id === k)) delete disp[k];
   const bp = plans.find(p => p.to.type === 'ball');
@@ -551,6 +554,8 @@ function startCoach() {
     el.innerHTML = extra || `<b>${esc(t.label)}</b><span>${esc(t.desc)}</span>`;
   }
   // Always-on quick tools beside the court: move, pen, eraser, undo, zoom and a bigger court.
+  let optMode = false;
+  const OPT_LETTERS = ['א', 'ב', 'ג', 'ד', 'ה'];
   function quickBar() {
     let q = $('quick');
     if (!q) { q = document.createElement('div'); q.id = 'quick'; $('stage').appendChild(q); }
@@ -558,13 +563,19 @@ function startCoach() {
     const zl = { all: 'כל המגרש', ours: 'חצי עליון', theirs: 'חצי תחתון' };
     q.innerHTML = [['move', '✥', 'הזזה'], ['pen', '✎', 'עט'], ['erase', '⌫', 'מחק']].map(([id, ic, lb]) =>
       `<button data-q="${id}" class="${tool === id ? 'on' : ''}" aria-label="${lb}"><b>${ic}</b><span>${lb}</span></button>`).join('')
-      + `<button data-q="fakeq" class="fakeQ ${tool === 'vcut' || tool === 'fake' ? 'on' : ''}" aria-label="הטעיה"><b>ה</b><span>הטעיה</span></button><button data-q="undo" aria-label="בטל"><b>↶</b><span>בטל</span></button>`
+      + `<button data-q="opt" class="optQ ${optMode ? 'on' : ''}" aria-label="אופציות"><b>א/ב</b><span>אופציות</span></button><button data-q="fakeq" class="fakeQ ${tool === 'vcut' || tool === 'fake' ? 'on' : ''}" aria-label="הטעיה"><b>ה</b><span>הטעיה</span></button><button data-q="undo" aria-label="בטל"><b>↶</b><span>בטל</span></button>`
       + (full ? `<button data-q="zoom" aria-label="זום"><b>⌕</b><span>${zl[zoomPart]}</span></button>` : '')
       + `<button data-q="big" class="${document.body.classList.contains('big') ? 'on' : ''}" aria-label="מגרש גדול"><b>${document.body.classList.contains('big') ? '⤡' : '⤢'}</b><span>${document.body.classList.contains('big') ? 'כלים' : 'מגרש גדול'}</span></button>`;
     q.onclick = async e => {
       const b = e.target.closest('[data-q]'); if (!b) return;
       const k = b.dataset.q;
       if (k === 'undo') { restore(undo, redo); return; }
+      if (k === 'opt') {
+        optMode = !optMode; quickBar();
+        if (optMode && (tool === 'move' || tool === 'erase' || tool === 'pen')) { tool = 'pass'; document.querySelectorAll('.tool').forEach(x => x.classList.toggle('on', x.dataset.tool === tool)); describe(); quickBar(); }
+        toast(optMode ? 'מצב אופציות: כל חץ שתצייר יקבל אות (א, ב, ג). בחר מסירה, זריקה או כדרור' : 'מצב אופציות כבוי');
+        return;
+      }
       if (k === 'fakeq') {
         const f = await dialog('הטעיה', '<p><b>עם כדור:</b> נוגעים בשחקנית ובוחרים זריקה, מסירה, ג׳אב…<br><b>בלי כדור:</b> מציירים ריצה עם שינוי כיוון.</p>', [{ label: 'עם כדור', value: 'fake', cls: 'pri' }, { label: 'בלי כדור', value: 'vcut', cls: 'pri' }, { label: 'ביטול', value: null }]);
         if (!f) return;
@@ -681,11 +692,12 @@ function startCoach() {
     };
     let holder = null;
     if (ball) { let bd = 9; for (const t of people) { const dd = Math.hypot(t.x - ball.x, t.y - ball.y); if (dd < bd) { bd = dd; holder = t; } } }
-    const lines = cur.marks.filter(m => m.pts && m.pts.length > 1);
+    const lines = cur.marks.filter(m => m.pts && m.pts.length > 1 && !m.opt);
+    const owner = (m, p, max) => (m.who && people.find(t => t.id === m.who)) || who(p, max);
     // 1) movement: runs, dribbles, screens
     for (const m of lines) {
       if (!['cut', 'vcut', 'dribble', 'screen'].includes(m.type)) continue;
-      const w = who(m.pts[0], 8); if (!w) continue;
+      const w = owner(m, m.pts[0], 8); if (!w) continue;
       const e = m.pts[m.pts.length - 1]; w.x = +e[0].toFixed(1); w.y = +e[1].toFixed(1);
     }
     // 2) the ball: passes and hand-offs go to whoever is at the end, a shot goes to the basket
@@ -693,12 +705,12 @@ function startCoach() {
     for (const m of lines) {
       const s = m.pts[0], e = m.pts[m.pts.length - 1];
       if (m.type === 'pass' || m.type === 'handoff') {
-        const from = who(s, 9);
+        const from = owner(m, s, 9);
         if (holder && from && from !== holder) continue;
         const to = who(e, 10, ['o']);
         if (to) holder = to; else if (ball) { holder = null; ball.x = e[0]; ball.y = e[1]; }
       } else if (m.type === 'shot') {
-        const from = who(s, 9);
+        const from = owner(m, s, 9);
         if (!holder || !from || from === holder) { shot = true; holder = null; }
       }
     }
@@ -738,7 +750,7 @@ function startCoach() {
     for (const m of step().marks) {
       if (!m.pts || !MOVE_MARKS.includes(m.type)) continue;
       const e = m.pts[m.pts.length - 1], d = dist(e, p);
-      if (d < bd) { bd = d; best = [e[0], e[1]]; }
+      if (d < bd) { bd = d; best = [e[0], e[1]]; best.who = m.who; }
     }
     return best;
   }
@@ -817,8 +829,16 @@ function startCoach() {
       if (tool !== 'pen' && tool !== 'zone') {
         from = hitToken(p, ['o', 'x']);
         const j = arrowEnd(p, 7);
-        if (j && (!from || dist(j, p) < Math.hypot(from.x - p[0], from.y - p[1]))) { start = j; from = null; }
+        let ownerId = null;
+        if (j && (!from || dist(j, p) < Math.hypot(from.x - p[0], from.y - p[1]))) { start = [j[0], j[1]]; from = null; ownerId = j.who || null; }
         else if (from) start = [from.x, from.y];
+        else {   // a finger that starts a little off the player still belongs to her
+          let bd = 14;
+          for (const t of step().tokens) { if (t.type === 'ball') continue; const dd = Math.hypot(t.x - p[0], t.y - p[1]); if (dd < bd) { bd = dd; from = t; } }
+          if (from) start = [from.x, from.y];
+        }
+        drag = { kind: 'line', pts: [start], from, owner: from ? from.id : ownerId };
+        return;
       }
       drag = { kind: 'line', pts: [start], from };
     }
@@ -855,8 +875,16 @@ function startCoach() {
         if (to && to !== d.from) { pts[pts.length - 1] = [to.x, to.y]; if (tool !== 'double') pts = trimEndPts(pts, tool === 'guard' ? 4.6 : 5); }
       }
       before();
-      step().marks.push({ id: uid(), type: tool, pts: pts.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]), color: S.color || undefined });
+      const mk = { id: uid(), type: tool, pts: pts.map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]), color: S.color || undefined };
+      if (d.owner) mk.who = d.owner;
+      if (optMode && tool !== 'pen' && tool !== 'zone') {
+        const used = step().marks.filter(m => m.opt).map(m => m.opt);
+        mk.opt = OPT_LETTERS.find(l => !used.includes(l)) || OPT_LETTERS[OPT_LETTERS.length - 1];
+      }
+      step().marks.push(mk);
       changed(false);
+      if (mk.opt) toast('אופציה ' + mk.opt + "'");
+      else if (!mk.who && ['cut', 'vcut', 'dribble', 'screen'].includes(tool)) toast('החץ לא מחובר לשחקנית: התחל אותו על השחקנית כדי שתזוז');
     }
   };
   svg.addEventListener('pointerup', endDrag);

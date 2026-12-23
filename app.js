@@ -222,6 +222,48 @@ function confetti(title, sub) {
   try { navigator.vibrate && navigator.vibrate([80, 60, 160]); } catch (e) {}
 }
 
+const EMOJI = ['👍', '🔥', '💪', '🤔', '😍', '🏀'];
+// An emoji floats up over the court, with who sent it.
+function floatEmoji(e, name) {
+  if (!EMOJI.includes(e)) return;
+  const el = document.createElement('div');
+  el.className = 'floatE';
+  el.style.left = (12 + Math.random() * 70) + '%';
+  el.innerHTML = '<b></b><small></small>';
+  el.querySelector('b').textContent = e; el.querySelector('small').textContent = name || '';
+  $('stage').appendChild(el);
+  setTimeout(() => el.remove(), 2600);
+}
+// A short happy burst when a girl comes in.
+function welcome(title, sub) {
+  const box = document.createElement('div');
+  box.className = 'party soft';
+  let bits = '';
+  for (let i = 0; i < 40; i++) bits += `<i style="left:${Math.random() * 100}%;background:${i % 2 ? '#c8102e' : '#ffffff'};animation-delay:${(Math.random() * .6).toFixed(2)}s;animation-duration:${(1.6 + Math.random()).toFixed(2)}s"></i>`;
+  box.innerHTML = `${bits}<div class="hello"><div class="bounce">🏀</div><h2></h2><p></p></div>`;
+  box.querySelector('h2').textContent = title; box.querySelector('p').textContent = sub || '';
+  box.onclick = () => box.remove();
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 2600);
+}
+// Quiz answers on the court: a dot with the first letter of each name; the right spot in green.
+function quizSVG(list, correct, mineId) {
+  let out = '';
+  if (correct) out += `<circle cx="${correct[0]}" cy="${correct[1]}" r="${QUIZ_R}" fill="#27c46b" fill-opacity="0.18" stroke="#27c46b" stroke-width="0.8" stroke-dasharray="2 1.4"/><text x="${correct[0]}" y="${correct[1] - QUIZ_R - 1.5}" font-size="4" text-anchor="middle" fill="#27c46b" font-weight="700" font-family="Rubik,sans-serif">התשובה</text>`;
+  for (const a of list) {
+    const ok = correct ? dist([a.x, a.y], correct) <= QUIZ_R : null;
+    const c = ok === null ? (a.id === mineId ? '#2563eb' : '#7c3aed') : ok ? '#27c46b' : '#9aa3ad';
+    out += `<g><circle cx="${a.x}" cy="${a.y}" r="2.6" fill="${c}" stroke="#fff" stroke-width="0.5"/><text x="${a.x}" y="${(a.y + 1.2).toFixed(2)}" font-size="3" text-anchor="middle" fill="#fff" font-weight="700" font-family="Rubik,sans-serif">${esc((a.name || '?').slice(0, 1))}</text></g>`;
+  }
+  return out;
+}
+const QUIZ_R = 13;
+let gQuiz = null;
+function drawQuiz(html) {
+  if (!gQuiz) { gQuiz = document.createElementNS('http://www.w3.org/2000/svg', 'g'); gQuiz.id = 'gQuiz'; svg.insertBefore(gQuiz, gPins); }
+  gQuiz.innerHTML = html || '';
+}
+
 // =====================================================================
 // GIRLS' SIDE
 // =====================================================================
@@ -233,24 +275,48 @@ function startPlayer(room, keyStr) {
   if (!me.style) me.style = { shape: 'star', color: FUN_COLORS[Math.floor(Math.random() * 8)] };
   let myQs = store.get('cb.myq.' + room, []);
   let board = null, lastT = 0, link = null, up = 0, asking = false, pubKey = null, joined = false, rosterKey = null;
+  let coachOn = null, lib = null, libT = 0, practice = null, lastReact = 0, myAns = null, seenQuiz = null;
   const pending = [];
 
   const top = $('top'), bottom = $('bottom'), under = $('under');
   const team = () => (board && board.team) || null;
+  const teamName = () => (board && board.teamName) || 'הפועל כפר האורנים';
+  const isLive = () => !!(board && board.live && coachOn !== false);
   function header() {
     if (!joined) return;
     const g = myGirl();
-    top.innerHTML = `<div class="title"><b>${esc(board ? board.title : 'הפועל כפר האורנים')}</b><small>${board && board.sn > 1 ? 'שלב ' + (board.si + 1) + ' מתוך ' + board.sn : 'לוח המאמן'}${g ? ' · ' + esc(g.name) + ' #' + esc(g.num) : ''}</small></div>
+    if (practice) {
+      top.innerHTML = `<div class="title"><b>${esc(practice.d.name)}</b><small>צפייה לבד · שלב ${practice.step + 1} מתוך ${practice.d.steps.length}</small></div><span class="chip"><span class="dot ${up ? 'ok' : ''}"></span>${up ? 'מחוברת' : 'מתחברת…'}</span>`;
+      return;
+    }
+    top.innerHTML = `<div class="title"><b>${esc(board && isLive() ? board.title : teamName())}</b><small>${board && isLive() && board.sn > 1 ? 'שלב ' + (board.si + 1) + ' מתוך ' + board.sn : 'לוח המאמן'}${g ? ' · ' + esc(g.name) + (g.num ? ' #' + esc(g.num) : '') : ''}</small></div>
       <span class="chip"><span class="dot ${up ? 'ok' : ''}"></span>${up ? 'מחוברת' : 'מתחברת…'}</span>`;
   }
   function footer() {
     if (!joined) return;
     const open = myQs.filter(q => !q.done).length, t = team();
+    if (practice) {
+      const p = practice;
+      bottom.innerHTML = `<div id="steps"><button id="xPrev" aria-label="שלב קודם">›</button><span class="n">שלב ${p.step + 1}/${p.d.steps.length}</span><button id="xNext" aria-label="שלב הבא">‹</button><button id="xPlay" class="${p.timer ? 'on' : 'pri'}">${p.timer ? '■ עצור' : '▶ הפעל'}</button></div>
+        <div class="bar"><button id="xList">תרגילים</button>${board && board.legend ? '<button id="pLeg">מקרא</button>' : ''}<button id="xBack" class="pri">חזרה ללוח של המאמן</button></div>`;
+      $('xPrev').onclick = () => pGo(p.step - 1);
+      $('xNext').onclick = () => pGo(p.step + 1);
+      $('xPlay').onclick = () => p.timer ? pStop() : pPlay();
+      $('xList').onclick = () => openSheet('תרגילים לצפייה', libSheet);
+      $('xBack').onclick = leavePractice;
+      if ($('pLeg')) $('pLeg').onclick = () => openSheet('מקרא: מה כל סימון אומר', b => { b.innerHTML = legendHTML(); });
+      return;
+    }
+    const nLib = lib ? lib.drills.length : 0, live = isLive();
     bottom.innerHTML = (asking ? `<div class="hint">געי במקום על המגרש שלא ברור לך</div>` : '') +
+      (live ? `<div class="reacts">${EMOJI.map(e => `<button data-e="${e}" aria-label="תגובה ${e}">${e}</button>`).join('')}</div>` : '') +
       `<div class="bar">${board && board.legend ? '<button id="pLeg">מקרא</button>' : ''}
       ${me.rid ? '<button id="pStyle">העיצוב שלי</button>' : ''}
       <button id="pAsk" class="${asking ? 'on' : 'pri'}">${asking ? 'ביטול' : 'יש לי שאלה'}</button>
-      ${myQs.length ? `<button id="pMine">השאלות שלי${open ? ' <span class="badge">' + open + '</span>' : ''}</button>` : ''}</div>`;
+      ${myQs.length ? `<button id="pMine">השאלות שלי${open ? ' <span class="badge">' + open + '</span>' : ''}</button>` : ''}</div>
+      ${nLib ? `<div class="bar"><button id="pLib" class="libB">📚 תרגילים לצפייה (${nLib})</button></div>` : ''}`;
+    bottom.querySelectorAll('[data-e]').forEach(el => el.onclick = () => react(el.dataset.e));
+    if ($('pLib')) $('pLib').onclick = () => openSheet('תרגילים לצפייה', libSheet);
     if ($('pLeg')) $('pLeg').onclick = () => openSheet('מקרא: מה כל סימון אומר', b => { b.innerHTML = legendHTML(); });
     if ($('pStyle')) $('pStyle').onclick = () => openSheet('העיצוב שלי', styleSheet);
     $('pAsk').onclick = () => { asking = !asking; footer(); };
@@ -271,12 +337,79 @@ function startPlayer(room, keyStr) {
   function body() {
     if (!joined) return;
     const t = team(), star = t && t.star && (t.roster || []).find(g => g.id === t.star.rid);
-    under.innerHTML = !board ? '<div class="wait">מחכה למאמן…</div>' :
+    if (practice) { under.innerHTML = practice.d.notes ? `<div class="notes">${esc(practice.d.notes)}</div>` : ''; gPins.innerHTML = ''; drawQuiz(''); return; }
+    const qz = board && isLive() && board.quiz;
+    under.innerHTML = !board || coachOn === false ? `<div class="waitBig"><div class="bounce">🏀</div><b>האימון עוד לא התחיל</b><span>כשהמאמן יפתח, הלוח יופיע כאן לבד${lib && lib.drills.length ? '. בינתיים אפשר לצפות בתרגילים' : ''}</span></div>` :
       (!board.live ? '<div class="wait">המאמן מכין משהו, עוד רגע זה יופיע</div>' : '') +
+      (qz ? `<div class="quizBan"><b>🧠 חידון:</b> ${esc(qz.q)}<small>${qz.res ? (myAns && qz.res.some(a => a.id === me.id && a.ok) ? 'צדקת! 🎯' : 'התשובה מסומנת בירוק') : myAns ? 'התשובה שלך נשלחה ✓ אפשר לשנות בנגיעה' : 'געי במגרש במקום של התשובה'}</small></div>` : '') +
       (star ? `<div class="starLine">כוכבת האימון: <b></b></div>` : '') +
       (board.notes ? `<div class="notes">${esc(board.notes)}</div>` : '');
-    if (star) under.querySelector('.starLine b').textContent = star.name;
+    const sl = under.querySelector('.starLine b'); if (star && sl) sl.textContent = star.name;
     gPins.innerHTML = myQs.filter(q => q.x != null && board && q.where === board.title).map(q => pinSVG(q, true)).join('');
+    $('stage').hidden = !!(joined && (!board || coachOn === false));
+    if (qz && qz.res) drawQuiz(quizSVG(qz.res, qz.correct, me.id));
+    else if (qz && myAns && myAns.qid === qz.id) drawQuiz(quizSVG([{ id: me.id, name: me.name, x: myAns.x, y: myAns.y }], null, me.id));
+    else drawQuiz('');
+  }
+  // ----- reactions -----
+  function react(e) {
+    if (Date.now() - lastReact < 800) return;
+    lastReact = Date.now();
+    link && link.pub('re/' + me.id, JSON.stringify({ e, n: me.name, t: Date.now() }), false);
+    floatEmoji(e, 'את');
+  }
+  // ----- quiz -----
+  function answerQuiz(x, y) {
+    const qz = board.quiz;
+    myAns = { qid: qz.id, x, y };
+    link && link.pub('qz/' + qz.id + '/' + me.id, JSON.stringify({ name: me.name, x, y, t: Date.now() }), true);
+    body();
+  }
+  function quizResult() {
+    const qz = board && board.quiz;
+    if (!qz || !qz.res || seenQuiz === qz.id) return;
+    seenQuiz = qz.id;
+    const mine = qz.res.find(a => a.id === me.id);
+    if (mine && mine.ok) confetti('צדקת! 🎯', 'קראת נכון את המהלך');
+    else if (mine) toast('כמעט! התשובה הנכונה מסומנת בירוק');
+  }
+  // ----- drills the coach opened for watching -----
+  function libSheet(b) {
+    b.innerHTML = lib && lib.drills.length ? `<div class="list">${lib.drills.map((d, i) => `<div class="item ${practice && practice.d.id === d.id ? 'cur' : ''}"><button class="grow" data-li="${i}">${esc(d.name)}<small>${d.steps.length} ${d.steps.length > 1 ? 'שלבים' : 'שלב'}${d.court === 'full' ? ' · מגרש מלא' : ''}</small></button></div>`).join('')}</div><p class="wait">אפשר לדפדף בין השלבים וללחוץ "הפעל" כמה פעמים שרוצים</p>` : '<p class="wait">המאמן עוד לא פתח תרגילים</p>';
+    b.querySelectorAll('[data-li]').forEach(el => el.onclick = () => { enterPractice(lib.drills[+el.dataset.li]); closeSheet(); });
+  }
+  function enterPractice(d) {
+    if (practice) pStop();
+    practice = { d, step: 0, timer: null };
+    for (const k in disp) delete disp[k];
+    setLook(board ? board.look : 'club', d.court === 'full');
+    $('stage').hidden = false; drawQuiz(''); gPins.innerHTML = '';
+    showStep(d.steps[0], {});
+    header(); footer(); body();
+  }
+  function pGo(i, anim) {
+    const p = practice; if (!p) return;
+    i = Math.max(0, Math.min(p.d.steps.length - 1, i));
+    const fwd = i === p.step + 1;
+    p.step = i; showStep(p.d.steps[i], { animate: anim !== false && fwd, dur: 1100 });
+    header(); footer();
+  }
+  function pPlay() {
+    const p = practice; if (!p) return;
+    if (p.step >= p.d.steps.length - 1) { p.step = 0; for (const k in disp) delete disp[k]; showStep(p.d.steps[0], {}); }
+    const tick = () => {
+      if (!practice || !practice.timer) return;
+      if (p.step >= p.d.steps.length - 1) return pStop();
+      lastDur = 1100; pGo(p.step + 1); p.timer = setTimeout(tick, lastDur + 1900); footer();
+    };
+    p.timer = setTimeout(tick, 1200); footer();
+  }
+  function pStop() { if (practice) { clearTimeout(practice.timer); practice.timer = null; footer(); } }
+  function leavePractice() {
+    pStop(); practice = null;
+    for (const k in disp) delete disp[k];
+    if (board) { setLook(board.look, board.court === 'full'); showStep(board.step, {}); }
+    header(); footer(); body();
   }
   async function sendQ(x, y) {
     asking = false; footer();
@@ -288,8 +421,11 @@ function startPlayer(room, keyStr) {
     footer(); body(); toast('השאלה נשלחה למאמן');
   }
   svg.addEventListener('pointerdown', e => {
-    if (!asking) return;
-    const [x, y] = toBoard(e); sendQ(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+    if (practice) return;
+    const [x, y] = toBoard(e);
+    if (asking) return sendQ(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+    const qz = board && isLive() && board.quiz;
+    if (qz && !qz.res) answerQuiz(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
   });
   function celebrate() {
     const t = team();
@@ -313,10 +449,26 @@ function startPlayer(room, keyStr) {
       if (b.t <= lastT) return;
       lastT = b.t;
       const first = !board, changedDrill = board && (board.title !== b.title || board.court !== b.court);
-      board = b; TEAM = b.team || null; setLook(b.look, b.court === 'full');
-      showStep(b.step, { animate: !first && !changedDrill, dur: b.dur || 900 });
+      board = b; TEAM = b.team || null;
+      if (!practice) { setLook(b.look, b.court === 'full'); showStep(b.step, { animate: !first && !changedDrill, dur: b.dur || 900 }); }
+      if (b.quiz && myAns && myAns.qid !== b.quiz.id) myAns = null;
+      if (b.quiz && b.quiz.res) quizResult();
       if (!joined) { const k = JSON.stringify((b.team && b.team.roster) || []); if (k !== rosterKey) { rosterKey = k; joinScreen(); } return; }
       header(); footer(); body(); refreshSheet(); celebrate();
+    } else if (sub === 'coach') {
+      coachOn = text === '1'; header(); footer(); body();
+    } else if (sub === 'lib') {
+      if (!text) { lib = null; footer(); body(); return; }
+      let m; try { m = JSON.parse(text); } catch (e) { return; }
+      if (!(await Net.Keys.verify(pubKey, m.p, m.s))) return;
+      const L2 = JSON.parse(m.p);
+      if (L2.t < libT) return;
+      libT = L2.t; lib = L2;
+      if (practice) { const d = lib.drills.find(x => x.id === practice.d.id); if (!d) leavePractice(); else practice.d = d; }
+      footer(); body(); refreshSheet();
+    } else if (sub.startsWith('re/')) {
+      if (!joined || sub === 're/' + me.id) return;
+      try { const r = JSON.parse(text); if (Date.now() - r.t < 15000) floatEmoji(r.e, String(r.n || '').slice(0, 14)); } catch (e) {}
     } else if (sub.startsWith('qa/')) {
       if (!text) return;
       let m; try { m = JSON.parse(text); } catch (e) { return; }
@@ -335,7 +487,7 @@ function startPlayer(room, keyStr) {
   }
   // Listen from the start, so the team list is there for the join screen.
   link = Net.Link(room, {
-    subs: ['board', 'qa/+'], onMsg,
+    subs: ['board', 'qa/+', 'coach', 'lib', 're/+'], onMsg,
     will: { topic: 'who/' + me.id, payload: '' },
     onStatus: n => { up = n; header(); },
     onConnect: () => hello()
@@ -348,7 +500,8 @@ function startPlayer(room, keyStr) {
     $('stage').hidden = false; under.innerHTML = '';
     if (board) showStep(board.step, {});
     header(); footer(); body(); hello(); celebrate();
-    if (firstTime) openSheet('העיצוב שלי', styleSheet);
+    welcome('היי ' + me.name + '! 🏀', firstTime ? 'ברוכה הבאה ל' + teamName() : 'יאללה, נכנסת');
+    if (firstTime) setTimeout(() => openSheet('העיצוב שלי', styleSheet), 1800);
   }
   let signUp = false;
   const POS = ['רכזת', 'קלעית', 'פורוורד', 'פאוור', 'סנטרית'];
@@ -360,14 +513,14 @@ function startPlayer(room, keyStr) {
     $('stage').hidden = true;
     top.innerHTML = ''; bottom.innerHTML = '';
     const form = signUp || !roster.length;
-    under.innerHTML = `<form class="join" id="joinF"><div class="crest">הכ"א</div><h1>לוח המאמן</h1>
-      ${form ? `<p>${roster.length ? 'ברוכה הבאה! ספרי לנו מי את, פעם אחת וזהו.' : 'הפועל כפר האורנים. ספרי לנו מי את, פעם אחת וזהו, ואז תעצבי לעצמך סימון משלך.'}</p>
+    under.innerHTML = `<form class="join fest" id="joinF"><div class="joinTop"><div class="bounce big">🏀</div><div class="crest">הכ"א</div></div><h1>${esc(teamName())}</h1><p class="chant">${esc((team() && team().chant) || 'יאללה הפועל! 🔴⚪')}</p>
+      ${form ? `<p>${roster.length ? 'ברוכה הבאה! ספרי לנו מי את, פעם אחת וזהו.' : 'ספרי לנו מי את, פעם אחת וזהו, ואז תעצבי לעצמך סימון משלך.'}</p>
         <div class="form"><label>השם שלך<input id="nm" maxlength="20" autocomplete="given-name" placeholder="שם פרטי" value="${esc(me.name)}"></label>
         <label>מספר חולצה (אם את יודעת)<input id="nnum" inputmode="numeric" maxlength="2" placeholder="למשל 7"></label>
         <label>עמדה (אם את יודעת)<select id="npos"><option value="">לא יודעת</option>${POS.map((n, i) => `<option value="${i + 1}">${i + 1} · ${n}</option>`).join('')}</select></label></div>
         <div id="nmErr" style="color:#ff7b7b;font-size:14px"></div><button class="pri">כניסה</button>
         ${roster.length ? '<button type="button" id="backList" class="ghost">חזרה לרשימה</button>' : ''}`
-      : `<p>הפועל כפר האורנים. מי את? געי בשם שלך.</p>
+      : `<p>מי את? געי בשם שלך.</p>
         <div class="roster">${roster.map(g => `<button type="button" data-rid="${esc(g.id)}"><b>${esc(g.num || '·')}</b>${esc(g.name)}</button>`).join('')}</div>
         <button type="button" id="imNew">אני לא ברשימה, אני חדשה</button>`}
       ${!board ? '<p class="small">מתחברת ללוח…</p>' : ''}</form>`;
@@ -410,11 +563,15 @@ function startCoach() {
     for (const x of S.drills) if (!x.free && x.folder === undefined) x.folder = guess[x.name] || null;
   }
   if (!S.team) S.team = { roster: [], lineup: {}, styles: {}, fun: false, names: true, star: null };
+  // Several teams: each has its own link (room), girls list and drills opened for watching.
+  if (!S.teams) { S.teams = [{ id: 't1', name: 'הפועל כפר האורנים', room: S.room, team: S.team, shared: [] }]; S.curTeam = 't1'; }
+  const curT = () => S.teams.find(t => t.id === S.curTeam) || S.teams[0];
+  S.curTeam = curT().id; S.room = curT().room; S.team = curT().team; delete S.quiz;
   TEAM = S.team;
   let group = 'people';
   let tool = 'move', sel = null, selMark = null, undo = [], redo = [], playing = null, link = null, up = 0, keys = null;
   const girls = {}, questions = {};
-  const save = () => store.set('cb.state', S);
+  const save = () => { const t = curT(); t.room = S.room; t.team = S.team; store.set('cb.state', Object.assign({}, S, { team: undefined, room: undefined })); };
   const drill = () => S.drills.find(d => d.id === S.cur) || S.drills[0];
   const step = () => { const d = drill(); S.step = Math.max(0, Math.min(S.step, d.steps.length - 1)); return d.steps[S.step]; };
   const view = () => { const f = drill().court === 'full'; if (!f) zoomPart = 'all'; document.body.classList.toggle('full', f); setLook(S.look, f); applyView(); if ($('quick')) quickBar(); };
@@ -430,16 +587,16 @@ function startCoach() {
     S.cur = s.cur; S.step = s.step; sel = selMark = null;
     changed(false);
   }
-  function changed(animate) { save(); view(); showStep(step(), { animate, sel, selMark }); header(); stepsBar(); send(); }
+  function changed(animate) { save(); view(); showStep(step(), { animate, sel, selMark }); header(); stepsBar(); send(); if ((curT().shared || []).includes(S.cur)) publishLib(); quizDraw(); }
 
   let sendT = null, lastSent = null;
   function payload() {
     const d = drill();
-    return { t: Date.now(), live: S.live, team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: 1100 };
+    return { t: Date.now(), live: S.live, teamName: curT().name, quiz: quizPayload(), team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: 1100 };
   }
   function teamPayload() {
     const t = S.team;
-    return { roster: t.roster.map(g => ({ id: g.id, name: g.name, num: g.num, pos: g.pos })), lineup: t.lineup, styles: t.fun ? t.styles : {}, fun: !!t.fun, names: !!t.names, star: t.star };
+    return { roster: t.roster.map(g => ({ id: g.id, name: g.name, num: g.num, pos: g.pos })), lineup: t.lineup, styles: t.fun ? t.styles : {}, fun: !!t.fun, names: !!t.names, star: t.star, chant: t.chant || '' };
   }
   function send(now) {
     clearTimeout(sendT);
@@ -447,7 +604,7 @@ function startCoach() {
       if (!link || !keys) return;
       let p;
       if (S.live) { p = payload(); lastSent = p; }
-      else p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, look: S.look, legend: S.legend, team: teamPayload() });
+      else p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, quiz: null, teamName: curT().name, look: S.look, legend: S.legend, team: teamPayload() });
       const text = JSON.stringify(p);
       link.pub('board', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
     };
@@ -459,18 +616,102 @@ function startCoach() {
     link && link.pub('qa/' + q.id, JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
     pins(); header(); refreshSheet();
   }
+  let libTimer = null;
+  function publishLib() {
+    clearTimeout(libTimer);
+    libTimer = setTimeout(async () => {
+      if (!link || !keys) return;
+      const ids = curT().shared || [];
+      const drills = ids.map(id => S.drills.find(d => d.id === id)).filter(Boolean).map(d => ({ id: d.id, name: d.name, notes: d.notes || '', court: d.court === 'full' ? 'full' : 'half', steps: d.steps }));
+      if (!drills.length) { link.pub('lib', '', true); return; }
+      const text = JSON.stringify({ t: Date.now(), drills });
+      if (text.length > 240000) { toast('התרגילים הפתוחים גדולים מדי. פתח פחות תרגילים'); return; }
+      link.pub('lib', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
+    }, 600);
+  }
+  function libPickSheet(b) {
+    const ids = curT().shared || (curT().shared = []);
+    const list = S.drills.filter(d => !d.free);
+    b.innerHTML = `<p class="wait">הבנות יוכלו לפתוח את התרגילים שתסמן, לדפדף בשלבים וללחוץ "הפעל", גם כשאתה לא משדר. הן לא יכולות לשנות כלום</p>
+      <div class="list">${list.map(d => `<label class="item pick"><input type="checkbox" data-sh="${d.id}" ${ids.includes(d.id) ? 'checked' : ''}><span class="grow">${esc(d.name)}<small>${d.folder ? esc(folderName(d.folder)) + ' · ' : ''}${d.steps.length} ${d.steps.length > 1 ? 'שלבים' : 'שלב'}</small></span></label>`).join('')}</div>
+      <div class="btns"><button class="pri" id="lpDone">סיום (${ids.length} פתוחים)</button>${ids.length ? '<button id="lpNone" class="ghost danger">סגור את כולם</button>' : ''}</div>`;
+    b.querySelectorAll('[data-sh]').forEach(el => el.onchange = () => {
+      const id = el.dataset.sh, t = curT();
+      t.shared = el.checked ? (t.shared || []).concat(id) : (t.shared || []).filter(x => x !== id);
+      save(); publishLib(); refreshSheet();
+    });
+    $('lpDone').onclick = () => { closeSheet(); toast(curT().shared.length ? 'התרגילים פתוחים לבנות' : 'אין תרגילים פתוחים'); };
+    if ($('lpNone')) $('lpNone').onclick = () => { curT().shared = []; save(); publishLib(); refreshSheet(); };
+  }
   function shareLink() { return location.origin + location.pathname + '#r=' + S.room + '&k=' + keys.pub; }
+
+  // ----- quiz: a question, the girls tap their answer on the court -----
+  let quizAns = {}, pickRight = false;
+  function quizPayload() {
+    const q = S.quiz; if (!q) return null;
+    const out = { id: q.id, q: q.q };
+    if (q.correct) { out.correct = q.correct; out.res = Object.values(quizAns).map(a => ({ id: a.id, name: a.name, x: a.x, y: a.y, ok: dist([a.x, a.y], q.correct) <= QUIZ_R })); }
+    return out;
+  }
+  function quizDraw() {
+    if (!S.quiz) return drawQuiz('');
+    drawQuiz(quizSVG(Object.values(quizAns), S.quiz.correct, null));
+  }
+  function quizBar() {
+    let el = $('quizBar');
+    if (!S.quiz) { if (el) el.remove(); return; }
+    if (!el) { el = document.createElement('div'); el.id = 'quizBar'; $('stage').appendChild(el); }
+    const n = Object.keys(quizAns).length, on = online().length;
+    const ok = S.quiz.correct ? Object.values(quizAns).filter(a => dist([a.x, a.y], S.quiz.correct) <= QUIZ_R).length : 0;
+    el.innerHTML = `<div class="qq">🧠 ${esc(S.quiz.q)}</div><div class="qn">${S.quiz.correct ? ok + ' צדקו מתוך ' + n : n + ' ענו' + (on ? ' מתוך ' + on : '')}</div>
+      ${S.quiz.correct ? '' : `<button id="qzRight" class="${pickRight ? 'on' : 'pri'}">${pickRight ? 'געי בתשובה הנכונה' : 'סמן תשובה'}</button>`}<button id="qzEnd">סיים</button>`;
+    if ($('qzRight')) $('qzRight').onclick = () => { pickRight = !pickRight; quizBar(); };
+    $('qzEnd').onclick = () => stopQuiz();
+  }
+  async function startQuiz() {
+    if (!S.live) {
+      if (!(await confirmDlg('להתחיל שידור?', 'החידון עובד רק כשהבנות רואות את הלוח.', 'התחל שידור וחידון'))) return;
+      S.live = true; header();
+    }
+    const presets = ['לאן השחקנית רצה עכשיו?', 'לאן מוסרים?', 'איפה את צריכה לעמוד?', 'מאיפה תבוא החסימה?'];
+    const pick = await dialog('חידון', '<p>מה לשאול? הבנות עונות בנגיעה על המגרש</p>', presets.map(p => ({ label: p, value: p })).concat([{ label: 'לכתוב לבד', value: '_own' }, { label: 'ביטול', value: null }]));
+    if (!pick) return;
+    let q = pick;
+    if (pick === '_own') { q = await ask('חידון', 'השאלה לבנות', ''); if (!q) return; }
+    S.quiz = { id: uid(), q: q.slice(0, 80) }; quizAns = {}; pickRight = false;
+    closeSheet(); drawerOpen(false); quizBar(); quizDraw(); send(true);
+    toast('החידון נשלח. כשכולן ענו, לחץ "סמן תשובה" וגע במקום הנכון');
+  }
+  function stopQuiz(silent) {
+    if (!S.quiz) return;
+    if (link) for (const pid in quizAns) link.pub('qz/' + S.quiz.id + '/' + pid, '', true);
+    S.quiz = null; quizAns = {}; pickRight = false; quizBar(); quizDraw();
+    if (!silent) send(true);
+  }
 
   // ----- connection -----
   function connect() {
     if (link) link.end();
     for (const k in girls) delete girls[k];
     for (const k in questions) delete questions[k];
+    quizAns = {};
     link = Net.Link(S.room, {
-      subs: ['who/+', 'q/+'],
+      subs: ['who/+', 'q/+', 'qz/+/+', 're/+'],
+      will: { topic: 'coach', payload: '0' },
       onStatus: n => { up = n; header(); },
-      onConnect: () => send(true),
+      onConnect: () => { link.pub('coach', '1', true); send(true); publishLib(); },
       onMsg(sub, text) {
+        if (sub.startsWith('re/')) {
+          try { const r = JSON.parse(text); if (Date.now() - r.t < 15000) floatEmoji(r.e, String(r.n || '').slice(0, 14)); } catch (e) {}
+          return;
+        }
+        if (sub.startsWith('qz/')) {
+          const [, qid, pid] = sub.split('/');
+          if (!S.quiz || qid !== S.quiz.id || !text) return;
+          try { const a = JSON.parse(text); if (typeof a.x === 'number' && typeof a.y === 'number') quizAns[pid] = { id: pid, name: String(a.name || '').slice(0, 20), x: a.x, y: a.y }; } catch (e) {}
+          quizDraw(); quizBar();
+          return;
+        }
         if (sub.startsWith('who/')) {
           const id = sub.slice(4);
           if (!text) delete girls[id];
@@ -527,16 +768,18 @@ function startCoach() {
 
   // ----- header, steps, toolbar -----
   function header() {
+    miniBar();
     const d = drill(), n = online().length, oq = openQs().length;
     $('top').innerHTML = `<button class="title" id="hDrills"><b>${esc(d.name)} ▾</b><small>${d.free ? 'לא שמור · ' : d.folder ? esc(folderName(d.folder)) + ' · ' : ''}${d.steps.length > 1 ? d.steps.length + ' שלבים' : 'שלב אחד'} · ספריית תרגילים</small></button>
       <button id="hLive" class="chip ${S.live ? 'on' : ''}"><span class="dot ${S.live ? 'live' : (up ? 'ok' : '')}"></span>${S.live ? 'משדר' : 'הכנה'}</button>
-      <button id="hTeam" class="chip" aria-label="הקבוצה">קבוצה</button><button id="hGirls" class="chip">בנות ${n}${oq ? ' <span class="badge">' + oq + '?</span>' : ''}</button>`;
+      <button id="hTeam" class="chip" aria-label="הקבוצה">${esc(S.teams.length > 1 ? curT().name.slice(0, 9) : 'קבוצה')}</button><button id="hGirls" class="chip">בנות ${n}${oq ? ' <span class="badge">' + oq + '?</span>' : ''}</button>`;
     $('hDrills').onclick = () => openSheet('ספריית התרגילים', drillsSheet);
     $('hLive').onclick = () => openSheet('שיתוף עם הבנות', shareSheet);
     $('hGirls').onclick = () => openSheet('הבנות ושאלות', girlsSheet);
-    $('hTeam').onclick = () => openSheet('הקבוצה', teamSheet);
+    $('hTeam').onclick = () => openSheet('הקבוצה: ' + curT().name, teamSheet);
   }
   function stepsBar() {
+    miniBar();
     const d = drill(), el = $('steps'); if (!el) return;
     el.innerHTML = `<button id="sPrev" aria-label="שלב קודם">›</button><span class="n">שלב ${S.step + 1}/${d.steps.length}</span><button id="sNext" aria-label="שלב הבא">‹</button>
       <button id="sAdd" title="שלב חדש: השחקניות זזות לסוף החצים">+ שלב</button>
@@ -565,7 +808,7 @@ function startCoach() {
       `<button data-q="${id}" class="${tool === id ? 'on' : ''}" aria-label="${lb}"><b>${ic}</b><span>${lb}</span></button>`).join('')
       + `<button data-q="opt" class="optQ ${optMode ? 'on' : ''}" aria-label="אופציות"><b>א/ב</b><span>אופציות</span></button><button data-q="fakeq" class="fakeQ ${tool === 'vcut' || tool === 'fake' ? 'on' : ''}" aria-label="הטעיה"><b>ה</b><span>הטעיה</span></button><button data-q="undo" aria-label="בטל"><b>↶</b><span>בטל</span></button>`
       + (full ? `<button data-q="zoom" aria-label="זום"><b>⌕</b><span>${zl[zoomPart]}</span></button>` : '')
-      + `<button data-q="big" class="${document.body.classList.contains('big') ? 'on' : ''}" aria-label="מגרש גדול"><b>${document.body.classList.contains('big') ? '⤡' : '⤢'}</b><span>${document.body.classList.contains('big') ? 'כלים' : 'מגרש גדול'}</span></button>`;
+      + `<button data-q="fs" class="${isFs() ? 'on' : ''}" aria-label="מסך מלא"><b>${isFs() ? '⤡' : '⤢'}</b><span>${isFs() ? 'רגיל' : 'מסך מלא'}</span></button>`;
     q.onclick = async e => {
       const b = e.target.closest('[data-q]'); if (!b) return;
       const k = b.dataset.q;
@@ -586,14 +829,44 @@ function startCoach() {
         return;
       }
       if (k === 'zoom') { zoomPart = { all: 'ours', ours: 'theirs', theirs: 'all' }[zoomPart]; applyView(); quickBar(); return; }
-      if (k === 'big') { document.body.classList.toggle('big'); quickBar(); applyView(); return; }
+      if (k === 'fs') { setFs(!isFs()); return; }
       tool = k; sel = selMark = null;
       document.querySelectorAll('.tool').forEach(x => x.classList.toggle('on', x.dataset.tool === tool));
       describe(); showStep(step(), {}); quickBar();
     };
   }
+  // ----- full screen: the court fills the screen, the tools sit in a drawer behind a round button -----
+  const isFs = () => document.body.classList.contains('fs');
+  function drawerOpen(on) { document.body.classList.toggle('drawer', !!on && isFs()); const f = $('fab'); if (f) f.innerHTML = on && isFs() ? '✕' : '<b>☰</b><span>כלים</span>'; }
+  function setFs(on) {
+    document.body.classList.toggle('fs', on); drawerOpen(false);
+    store.set('cb.fs', on);
+    try { if (on && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {}); } catch (e) {}
+    quickBar(); miniBar(); setTimeout(applyView, 60); setTimeout(applyView, 400);
+  }
+  function fsParts() {
+    if ($('fab')) return;
+    const fab = document.createElement('button'); fab.id = 'fab'; fab.setAttribute('aria-label', 'כלים'); document.body.appendChild(fab);
+    const mini = document.createElement('div'); mini.id = 'mini'; document.body.appendChild(mini);
+    const scrim = document.createElement('div'); scrim.id = 'scrim'; document.body.appendChild(scrim);
+    fab.onclick = () => drawerOpen(!document.body.classList.contains('drawer'));
+    scrim.onclick = () => drawerOpen(false);
+    drawerOpen(false);
+  }
+  function miniBar() {
+    const el = $('mini'); if (!el) return;
+    const d = drill(), n = online().length, oq = openQs().length;
+    el.innerHTML = `<button id="mPrev" aria-label="שלב קודם">›</button><span>${S.step + 1}/${d.steps.length}</span><button id="mNext" aria-label="שלב הבא">‹</button>
+      <button id="mAdd">+ שלב</button><button id="mPlay" class="${playing ? 'on' : ''}">${playing ? '■' : '▶'}</button>
+      <button id="mLive" class="${S.live ? 'live' : ''}"><span class="dot ${S.live ? 'live' : (up ? 'ok' : '')}"></span>${n}${oq ? '<span class="badge">' + oq + '?</span>' : ''}</button>`;
+    $('mPrev').onclick = () => goStep(S.step - 1);
+    $('mNext').onclick = () => goStep(S.step + 1);
+    $('mAdd').onclick = addStep;
+    $('mPlay').onclick = () => playing ? stopPlay() : play();
+    $('mLive').onclick = () => openSheet('שיתוף עם הבנות', shareSheet);
+  }
   function toolbar() {
-    $('bottom').innerHTML = `<div id="steps"></div><div id="desc"></div>
+    $('bottom').innerHTML = `<div class="drawerTop"><button id="dwDrills">📚 תרגילים</button><button id="dwShare">📡 שידור</button><button id="dwTeam">👥 קבוצה</button><button id="dwGirls">💬 בנות</button></div><div id="steps"></div><div id="desc"></div>
       <div class="cats" id="catRow">${GROUPS.map(g => `<button data-group="${g.id}" class="${g.id === group ? 'on' : ''}">${esc(g.label)}</button>`).join('')}</div>
       <div class="row" id="toolRow"></div>
       <div class="row" id="actRow">
@@ -602,7 +875,7 @@ function startCoach() {
         <button class="act" id="aClearMarks">נקה ציורים</button><button class="act" id="aClearAll">נקה הכול</button>
         <button class="act" id="aCourt">${drill().court === 'full' ? 'חצי מגרש' : 'מגרש מלא'}</button>
         <button class="act" id="aReset">שחקניות למקום</button>
-        <button class="act" id="aLook">מראה</button><button class="act" id="aLegend">מקרא</button>
+        <button class="act" id="aQuiz">🧠 חידון</button><button class="act" id="aLook">מראה</button><button class="act" id="aLegend">מקרא</button>
       </div>`;
     const fillTools = () => {
       const ids = ['move', 'erase'].concat(GROUPS.find(g => g.id === group).tools);
@@ -622,8 +895,14 @@ function startCoach() {
       tool = b.dataset.tool; sel = selMark = null;
       document.querySelectorAll('.tool').forEach(x => x.classList.toggle('on', x.dataset.tool === tool));
       describe(); showStep(step(), { sel, selMark }); quickBar();
+      if (isFs()) { drawerOpen(false); toast(TOOLS.find(t => t.id === tool).label); }
     };
+    $('dwDrills').onclick = () => { drawerOpen(false); openSheet('ספריית התרגילים', drillsSheet); };
+    $('dwShare').onclick = () => { drawerOpen(false); openSheet('שיתוף עם הבנות', shareSheet); };
+    $('dwTeam').onclick = () => { drawerOpen(false); openSheet('הקבוצה: ' + curT().name, teamSheet); };
+    $('dwGirls').onclick = () => { drawerOpen(false); openSheet('הבנות ושאלות', girlsSheet); };
     $('aUndo').onclick = () => restore(undo, redo);
+    $('aQuiz').onclick = () => S.quiz ? toast('יש חידון פתוח. סיים אותו קודם') : startQuiz();
     $('aRedo').onclick = () => restore(redo, undo);
     $('aColor').onclick = () => openSheet('צבע לציור', b => {
       b.innerHTML = `<div class="btns">${COLORS.map((c, i) => `<button data-c="${i}" class="${(S.color || null) === c ? 'on' : ''}"><span class="sw" style="background:${c || L.ink}"></span> ${c ? '' : 'רגיל'}</button>`).join('')}</div><p class="wait">הצבע חל על הקו הבא שתצייר${selMark ? ' ועל הסימון שבחרת' : ''}</p>`;
@@ -762,6 +1041,11 @@ function startCoach() {
   svg.addEventListener('pointerdown', e => {
     if (playing) stopPlay();
     const p = toBoard(e);
+    if (pickRight && S.quiz) {
+      S.quiz.correct = [+p[0].toFixed(1), +p[1].toFixed(1)]; pickRight = false;
+      quizDraw(); quizBar(); send(true);
+      return;
+    }
     const pin = e.target.closest('[data-qid]');
     if (pin) { const q = questions[pin.dataset.qid]; if (q) questionDlg(q); return; }
     const markEl = e.target.closest('[data-mid]');
@@ -1036,21 +1320,52 @@ function startCoach() {
   }
   function shareSheet(b) {
     const url = shareLink();
-    const wa = 'https://wa.me/?text=' + encodeURIComponent('לוח המאמן לאימון 🏀 היכנסו מכאן: ' + url);
+    const wa = 'https://wa.me/?text=' + encodeURIComponent('לוח המאמן של ' + curT().name + ' 🏀 היכנסו מכאן: ' + url);
     b.innerHTML = `<div class="toggle"><div><b>${S.live ? 'משדר לבנות עכשיו' : 'מצב הכנה'}</b><small>${S.live ? 'כל מה שאתה עושה מופיע אצלן מיד' : 'אתה מכין בשקט. הבנות לא רואות כלום עד שתפעיל'}</small></div><button id="shLive" class="${S.live ? 'on' : 'pri'}">${S.live ? 'הפסק שידור' : 'התחל שידור'}</button></div>
-      <div class="sec">הקישור לבנות (קבוע, אפשר לשלוח פעם אחת לכל העונה)</div>
+      <div class="sec">הקישור לבנות של ${esc(curT().name)} (קבוע לכל העונה)</div>
       <div class="link">${esc(url)}</div>
       <div class="btns"><a href="${esc(wa)}" target="_blank" rel="noopener" style="flex:1;display:flex"><button class="pri" style="flex:1" tabindex="-1">שלח בוואטסאפ</button></a><button id="shCopy">העתק קישור</button></div>
+      <div class="toggle"><div><b>תרגילים לצפייה</b><small>${(curT().shared || []).length ? (curT().shared || []).length + ' תרגילים פתוחים. הבנות מריצות אותם לבד' : 'פתח לבנות תרגילים שיוכלו לראות ולהריץ לבד'}</small></div><button id="shLib">בחר</button></div>
       <div class="toggle"><div>מקרא לבנות<small>כפתור "מקרא" אצלן, מה כל סימון אומר</small></div><button id="shLeg" class="${S.legend ? 'on' : ''}">${S.legend ? 'פועל' : 'כבוי'}</button></div>
       <div class="toggle"><div>חיבור<small>${up ? 'מחובר (' + up + ' מתוך 2 שרתים)' : 'מתחבר…'}</small></div><span class="dot ${up ? 'ok' : ''}"></span></div>
       <div class="btns"><button id="shNew" class="ghost danger">קישור חדש</button></div>`;
     $('shLive').onclick = () => { S.live = !S.live; save(); send(true); header(); refreshSheet(); toast(S.live ? 'הבנות רואות עכשיו את הלוח' : 'השידור הופסק'); };
     $('shLeg').onclick = () => { S.legend = !S.legend; save(); send(); refreshSheet(); };
+    $('shLib').onclick = () => openSheet('תרגילים פתוחים לבנות', libPickSheet);
     $('shCopy').onclick = async () => { try { await navigator.clipboard.writeText(url); toast('הקישור הועתק'); } catch (e) { toast('לא הצלחתי להעתיק. סמן את הקישור והעתק ידנית'); } };
     $('shNew').onclick = async () => {
       if (!(await confirmDlg('ליצור קישור חדש?', 'הקישור הישן יפסיק לעבוד, ותצטרך לשלוח לבנות את החדש.', 'צור קישור חדש'))) return;
-      S.room = Net.newRoom(); save(); connect(); refreshSheet();
+      S.live = false; await retireLink(); lastSent = null;
+      S.room = Net.newRoom(); save(); connect(); header(); refreshSheet();
     };
+  }
+  // Close the old link politely: the girls there see the practice is over.
+  async function retireLink() {
+    const old = link; link = null;
+    if (!old || !keys) { if (old) old.end(); return; }
+    const p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, quiz: null, teamName: curT().name, team: teamPayload() });
+    const text = JSON.stringify(p);
+    old.pub('board', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
+    old.pub('coach', '0', true);
+    setTimeout(() => old.end(), 1500);
+  }
+  async function switchTeam(id) {
+    if (id === S.curTeam) return;
+    S.live = false; stopQuiz(true);
+    await retireLink();
+    lastSent = null;
+    save();
+    S.curTeam = id; const t = curT(); S.room = t.room; S.team = t.team; TEAM = S.team;
+    save(); connect(); header(); showStep(step(), {}); refreshSheet();
+    if ($('sheetTitle').textContent.startsWith('הקבוצה')) $('sheetTitle').textContent = 'הקבוצה: ' + t.name;
+    toast('עברת לקבוצה: ' + t.name);
+  }
+  async function newTeam() {
+    const name = await ask('קבוצה חדשה', 'למשל: נערות ב׳, קטסל, בוגרות', '');
+    if (!name) return;
+    const t = { id: uid(), name: name.slice(0, 30), room: Net.newRoom(), team: { roster: [], lineup: {}, styles: {}, fun: false, names: true, star: null }, shared: [] };
+    S.teams.push(t); switchTeam(t.id);
+    toast('נוצרה קבוצה עם קישור משלה. שלח לבנות שלה את הקישור מ"הכנה"');
   }
   // ----- the team: roster, starting five, "that's you", own markers, star of practice -----
   function teamChanged() { save(); showStep(step(), { sel, selMark }); send(true); refreshSheet(); }
@@ -1069,7 +1384,10 @@ function startCoach() {
   function teamSheet(b) {
     const t = S.team, R = t.roster.slice().sort((a, c) => (+a.num || 99) - (+c.num || 99));
     const opt = (pos) => `<option value="">—</option>` + R.map(g => `<option value="${esc(g.id)}" ${t.lineup[pos] === g.id ? 'selected' : ''}>${esc(g.num ? '#' + g.num + ' ' : '')}${esc(g.name)}</option>`).join('');
-    b.innerHTML = `
+    b.innerHTML = `<div class="sec">הקבוצות שלך</div>
+      <div class="chips teams">${S.teams.map(x => `<button data-team="${x.id}" class="${x.id === S.curTeam ? 'on' : ''}">${esc(x.name)}</button>`).join('')}<button id="tNew" class="ghost">+ קבוצה</button></div>
+      <p class="wait">לכל קבוצה קישור משלה, רשימת בנות משלה ותרגילים פתוחים משלה. ספריית התרגילים שלך משותפת לכולן</p>
+      <div class="btns"><button id="tRen" class="ghost">שנה שם קבוצה</button><button id="tChant" class="ghost">קריאת הקבוצה</button>${S.teams.length > 1 ? '<button id="tDel" class="ghost danger">מחק קבוצה</button>' : ''}</div>
       <div class="toggle"><div><b>"זו את!"</b><small>כל בת בוחרת את עצמה מהרשימה, והעיגול שלה מאיר אצלה בטלפון. השמות מופיעים מתחת לעיגולים</small></div><button id="tNames" class="${t.names ? 'on' : ''}">${t.names ? 'פועל' : 'כבוי'}</button></div>
       <div class="toggle"><div><b>להראות את העיצוב האישי</b><small>כל בת מעצבת לעצמה סימון (כוכב, לב, ברק, כתר…) והוא נשמר אצלך. כשזה פועל, כולן רואות אותו על המגרש</small></div><button id="tFun" class="${t.fun ? 'on' : ''}">${t.fun ? 'פועל' : 'כבוי'}</button></div>
       <div class="sec">החמישייה על המגרש (מי היא כל עיגול)</div>
@@ -1084,6 +1402,23 @@ function startCoach() {
       }).join('') : '<p class="wait">עוד אין בנות ברשימה. כשבת נכנסת בפעם הראשונה היא נרשמת לבד ומופיעה כאן. אפשר גם להוסיף ידנית</p>'}</div>
       <div class="btns"><button class="pri" id="tAdd">+ הוסף שחקנית</button>${t.star ? '<button id="tUnstar">בטל כוכבת</button>' : ''}</div>
       <p class="wait">★ = כוכבת האימון: אצלה בטלפון קופצת חגיגה, וכולן רואות כוכב על העיגול שלה</p>`;
+    b.querySelectorAll('[data-team]').forEach(el => el.onclick = () => switchTeam(el.dataset.team));
+    $('tNew').onclick = newTeam;
+    $('tRen').onclick = async () => { const n = await ask('שם הקבוצה', '', curT().name); if (n) { curT().name = n.slice(0, 30); save(); send(true); header(); refreshSheet(); } };
+    $('tChant').onclick = async () => { const n = await ask('קריאת הקבוצה', 'מופיעה לבנות במסך הכניסה', t.chant || 'יאללה הפועל! 🔴⚪'); if (n != null && n !== '') { t.chant = n.slice(0, 50); teamChanged(); } };
+    if ($('tDel')) $('tDel').onclick = async () => {
+      const cur = curT();
+      if (!(await confirmDlg('למחוק את "' + cur.name + '"?', 'הרשימה והקישור של הקבוצה יימחקו. התרגילים נשארים בספרייה.', 'מחק קבוצה'))) return;
+      S.live = false; stopQuiz(true);
+      if (link) link.pub('lib', '', true);
+      await retireLink(); lastSent = null;
+      const other = S.teams.find(x => x.id !== cur.id);
+      S.teams = S.teams.filter(x => x.id !== cur.id);
+      S.curTeam = other.id; S.room = other.room; S.team = other.team; TEAM = S.team;
+      save(); connect(); header(); showStep(step(), {}); refreshSheet();
+      $('sheetTitle').textContent = 'הקבוצה: ' + other.name;
+      toast('הקבוצה נמחקה');
+    };
     $('tNames').onclick = () => { t.names = !t.names; teamChanged(); };
     $('tFun').onclick = () => { t.fun = !t.fun; teamChanged(); toast(t.fun ? 'הבנות יכולות לעצב את הסימון שלהן' : 'עיצוב אישי כבוי'); };
     b.querySelectorAll('[data-pos]').forEach(el => el.onchange = () => {
@@ -1154,7 +1489,9 @@ function startCoach() {
 
   // ----- start -----
   save();
+  fsParts();
   toolbar(); header(); showStep(step(), {}); pins();
+  if (store.get('cb.fs', false)) { document.body.classList.add('fs'); quickBar(); miniBar(); setTimeout(applyView, 60); }
   Net.Keys.coach().then(k => { keys = k; connect(); }, () => toast('הדפדפן לא תומך בחתימה. נסה כרום'));
 }
 

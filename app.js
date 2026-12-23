@@ -72,13 +72,33 @@ function drawTokens(sel) {
   const order = shownTokens.filter(t => t.type !== 'ball').concat(shownTokens.filter(t => t.type === 'ball'));
   gTokens.innerHTML = order.map(t => tokenSVG(t, disp[t.id] || t, sel === t.id)).join('');
 }
+let marksHTML = null;
 function drawMarks(marks, selMark) {
-  gMarks.innerHTML = marks.map(m => {
+  const html = marks.map(m => {
     let s = markSVG(m, L, `data-mid="${m.id}"`);
     if (selMark === m.id) s = `<g opacity="0.55">${s}</g>`;
     return s;
   }).join('');
+  if (html === marksHTML && gMarks.childElementCount === marks.length) return;   // nothing changed: leave the drawings alone
+  marksHTML = html; gMarks.innerHTML = html;
 }
+// ---------- every phone moves to the newest version by itself ----------
+const APP_V = '15';
+let updBusy = () => !$('dlg').hidden || !$('sheet').hidden;
+async function checkVersion() {
+  try {
+    const r = await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const v = (await r.text()).trim();
+    if (!v || v === APP_V || updBusy()) return;
+    if (sessionStorage.getItem('cb.upd') === v) return;   // tried once already, don't loop
+    sessionStorage.setItem('cb.upd', v);
+    location.replace(location.pathname + '?u=' + v + location.hash);
+  } catch (e) {}
+}
+checkVersion();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
+setInterval(checkVersion, 90000);
 // Find the arrow a token travels along between two steps, so the motion follows the drawing.
 const MOVE_MARKS = ['cut', 'vcut', 'dribble', 'screen'];
 const nextMove = (marks, used, p, id) => {
@@ -166,7 +186,7 @@ function showStep(step, opt) {
     drawTokens(o.sel);
     gMarks.style.opacity = String(Math.max(0, 1 - k * 1.25));
     if (k < 1) return requestAnimationFrame(frame);
-    gMarks.innerHTML = ''; gMarks.style.opacity = '';
+    (gMarks.innerHTML = '', marksHTML = ''); gMarks.style.opacity = '';
     if (!step.marks.length) return;
     setTimeout(() => {
       if (my !== animId) return;
@@ -1049,6 +1069,7 @@ function startCoach() {
 
   // ----- drawing on the court -----
   let drag = null;
+  updBusy = () => !!drag || !!playing || !$("dlg").hidden;
   // the end of a movement arrow near a point (to continue the same move)
   function arrowEnd(p, max) {
     let best = null, bd = max;

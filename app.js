@@ -16,14 +16,18 @@ const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
 // ---------- shared drawing ----------
 let lookId = null, L = LOOKS.club, fullCourt = false, zoomPart = 'all';
 const VIEWS = { half: '-6 -6 162 152', all: '-6 -6 162 292', ours: '-6 -6 162 152', theirs: '-6 134 162 152' };
+let viewZoom = null;   // the girls' pinch zoom, set on their side
 function applyView() {
-  if (!fullCourt) return svg.setAttribute('viewBox', VIEWS.half);
-  if (zoomPart === 'all') return svg.setAttribute('viewBox', VIEWS.all);
-  // zoomed: fill the width and show as much of that half as the screen allows
-  const r = svg.getBoundingClientRect();
-  const h = Math.max(152, Math.min(292, r.width > 0 ? 162 * r.height / r.width : 152));
-  const y = zoomPart === 'ours' ? -6 : 286 - h;
-  svg.setAttribute('viewBox', '-6 ' + y.toFixed(1) + ' 162 ' + h.toFixed(1));
+  let vb;
+  if (!fullCourt) vb = VIEWS.half;
+  else if (zoomPart === 'all') vb = VIEWS.all;
+  else {   // zoomed: fill the width and show as much of that half as the screen allows
+    const r = svg.getBoundingClientRect();
+    const h = Math.max(152, Math.min(292, r.width > 0 ? 162 * r.height / r.width : 152));
+    const y = zoomPart === 'ours' ? -6 : 286 - h;
+    vb = '-6 ' + y.toFixed(1) + ' 162 ' + h.toFixed(1);
+  }
+  svg.setAttribute('viewBox', viewZoom ? viewZoom(vb) : vb);
 }
 addEventListener('resize', () => applyView());
 const disp = {};          // displayed token positions (for smooth motion)
@@ -83,7 +87,7 @@ function drawMarks(marks, selMark) {
   marksHTML = html; gMarks.innerHTML = html;
 }
 // ---------- every phone moves to the newest version by itself ----------
-const APP_V = '15';
+const APP_V = '16';
 let updBusy = () => !$('dlg').hidden || !$('sheet').hidden;
 async function checkVersion() {
   try {
@@ -303,7 +307,9 @@ function drawQuiz(html) {
 function startPlayer(room, keyStr) {
   document.body.dataset.role = 'player';
   setLook('club');
-  let me = store.get('cb.me', null);
+  // The coach opening the girls' link on his own phone watches as a guest and never joins the list
+  const coachPhone = ((store.get('cb.state', null) || {}).teams || []).some(t => t.room === room);
+  let me = coachPhone ? { id: 'coach' + uid(), name: 'המאמן', guest: true } : store.get('cb.me', null);
   if (!me) { me = { id: uid() + uid(), name: '' }; store.set('cb.me', me); }
   if (!me.style) me.style = { shape: 'star', color: FUN_COLORS[Math.floor(Math.random() * 8)] };
   let myQs = store.get('cb.myq.' + room, []);
@@ -361,6 +367,14 @@ function startPlayer(room, keyStr) {
     b.innerHTML = `<div class="stylePrev">${markerPreview(me.style, n, 96)}<p>${t && t.fun ? 'ככה כולן יראו אותך על המגרש' : 'נשמר אצל המאמן. כשהוא יפעיל עיצוב אישי, כולן יראו אותך ככה'}</p></div>
       <div class="sec">צורה</div><div class="shapes">${Object.entries(SHAPES).map(([k, s]) => `<button data-sh="${k}" class="${me.style.shape === k ? 'on' : ''}">${markerPreview({ shape: k, color: me.style.color }, n, 40)}<span>${esc(s.name)}</span></button>`).join('')}</div>
       <div class="sec">צבע</div><div class="colors">${FUN_COLORS.map(c => `<button data-co="${c}" class="${me.style.color === c ? 'on' : ''}" aria-label="צבע"><span class="sw" style="background:${c}"></span></button>`).join('')}</div>`;
+    b.insertAdjacentHTML('beforeend', me.guest ? '' : '<div class="btns"><button id="notMe" class="ghost">זו לא אני · להחליף שם</button></div>');
+    if ($('notMe')) $('notMe').onclick = async () => {
+      const ok = await dialog('להחליף שם?', '<p>תחזרי למסך הכניסה ותבחרי את השם שלך.</p>', [{ label: 'כן', value: true, cls: 'pri' }, { label: 'ביטול', value: false }]);
+      if (!ok) return;
+      link && link.pub('who/' + me.id, '', true);
+      me = { id: uid() + uid(), name: '', style: me.style }; store.set('cb.me', me);
+      joined = false; ME_RID = null; signUp = false; closeSheet(); joinScreen(); header();
+    };
     b.querySelectorAll('[data-sh]').forEach(el => el.onclick = () => { me.style.shape = el.dataset.sh; store.set('cb.me', me); hello(); refreshSheet(); });
     b.querySelectorAll('[data-co]').forEach(el => el.onclick = () => { me.style.color = el.dataset.co; store.set('cb.me', me); hello(); refreshSheet(); });
   }
@@ -372,14 +386,14 @@ function startPlayer(room, keyStr) {
     const t = team(), star = t && t.star && (t.roster || []).find(g => g.id === t.star.rid);
     if (practice) { under.innerHTML = practice.d.notes ? `<div class="notes">${esc(practice.d.notes)}</div>` : ''; gPins.innerHTML = ''; drawQuiz(''); return; }
     const qz = board && isLive() && board.quiz;
-    under.innerHTML = !board || coachOn === false ? `<div class="waitBig"><div class="bounce">🏀</div><b>האימון עוד לא התחיל</b><span>כשהמאמן יפתח, הלוח יופיע כאן לבד${lib && lib.drills.length ? '. בינתיים אפשר לצפות בתרגילים' : ''}</span></div>` :
-      (!board.live ? '<div class="wait">המאמן מכין משהו, עוד רגע זה יופיע</div>' : '') +
+    under.innerHTML = !isLive() ? `<div class="waitBig"><div class="bounce">🏀</div><b>${board && coachOn !== false ? 'המאמן מכין את האימון' : 'האימון עוד לא התחיל'}</b><span>כשהמאמן יתחיל לשדר, הלוח יופיע כאן לבד${lib && lib.drills.length ? '. בינתיים אפשר לצפות בתרגילים' : ''}</span></div>` :
+      `<div class="askHint">🤔 לא הבנת משהו? <b>געי במגרש</b> במקום הזה ושאלי את המאמן · 🤏 שתי אצבעות לזום</div>` +
       (qz ? `<div class="quizBan"><b>🧠 חידון:</b> ${esc(qz.q)}<small>${qz.res ? (myAns && qz.res.some(a => a.id === me.id && a.ok) ? 'צדקת! 🎯' : 'התשובה מסומנת בירוק') : myAns ? 'התשובה שלך נשלחה ✓ אפשר לשנות בנגיעה' : 'געי במגרש במקום של התשובה'}</small></div>` : '') +
       (star ? `<div class="starLine">כוכבת האימון: <b></b></div>` : '') +
       (board.notes ? `<div class="notes">${esc(board.notes)}</div>` : '');
     const sl = under.querySelector('.starLine b'); if (star && sl) sl.textContent = star.name;
     gPins.innerHTML = myQs.filter(q => q.x != null && board && q.where === board.title).map(q => pinSVG(q, true)).join('');
-    $('stage').hidden = !!(joined && (!board || coachOn === false));
+    $('stage').hidden = !!(joined && !isLive());
     if (qz && qz.res) drawQuiz(quizSVG(qz.res, qz.correct, me.id));
     else if (qz && myAns && myAns.qid === qz.id) drawQuiz(quizSVG([{ id: me.id, name: me.name, x: myAns.x, y: myAns.y }], null, me.id));
     else drawQuiz('');
@@ -441,7 +455,7 @@ function startPlayer(room, keyStr) {
   function leavePractice() {
     pStop(); practice = null;
     for (const k in disp) delete disp[k];
-    if (board) { setLook(board.look, board.court === 'full'); showStep(board.step, {}); }
+    if (board && board.step) { setLook(board.look, board.court === 'full'); showStep(board.step, {}); }
     header(); footer(); body();
   }
   async function sendQ(x, y) {
@@ -453,13 +467,74 @@ function startPlayer(room, keyStr) {
     myQs.push(q); store.set('cb.myq.' + room, myQs);
     footer(); body(); toast('השאלה נשלחה למאמן');
   }
+  // ---- zoom: two fingers pinch, one finger moves a zoomed court, a tap asks ----
+  let zs = 1, zc = null;   // scale and centre in court units
+  const parseVB = vb => vb.split(/\s+/).map(Number);
+  let baseVB = [-6, -6, 162, 152];
+  viewZoom = vb => {
+    baseVB = parseVB(vb);
+    if (zs <= 1.01) { zs = 1; zc = null; zoomBtns(); return vb; }
+    const [bx, by, bw, bh] = baseVB, w = bw / zs, h = bh / zs;
+    if (!zc) zc = [bx + bw / 2, by + bh / 2];
+    zc[0] = Math.max(bx + w / 2, Math.min(bx + bw - w / 2, zc[0]));
+    zc[1] = Math.max(by + h / 2, Math.min(by + bh - h / 2, zc[1]));
+    zoomBtns();
+    return [zc[0] - w / 2, zc[1] - h / 2, w, h].map(n => n.toFixed(2)).join(' ');
+  };
+  function setZoom(s, at) {
+    const old = zs; zs = Math.max(1, Math.min(4, s));
+    if (zs > 1) {
+      const [bx, by, bw, bh] = baseVB;
+      if (!zc) zc = [bx + bw / 2, by + bh / 2];
+      if (at) { const k = old / zs; zc = [at[0] + (zc[0] - at[0]) * k, at[1] + (zc[1] - at[1]) * k]; }
+    }
+    applyView();
+  }
+  function resetZoom() { zs = 1; zc = null; applyView(); }
+  $('stage').insertAdjacentHTML('beforeend', '<div id="zoomBar"><button id="zIn" aria-label="התקרבות">＋</button><button id="zOut" aria-label="התרחקות">－</button><button id="zFit" aria-label="כל המגרש">⤢</button></div>');
+  const zoomBtns = () => { const z = $('zFit'), o = $('zOut'); if (z) { z.hidden = zs <= 1; o.hidden = zs <= 1; } };
+  $('zIn').onclick = () => setZoom(zs * 1.5);
+  $('zOut').onclick = () => setZoom(zs / 1.5);
+  $('zFit').onclick = resetZoom;
+  const ptrs = new Map();
+  let gest = null;
+  const unitsPerPx = () => { const r = svg.getBoundingClientRect(), vb = parseVB(svg.getAttribute('viewBox')); return Math.max(vb[2] / r.width, vb[3] / r.height); };
   svg.addEventListener('pointerdown', e => {
     if (practice) return;
-    const [x, y] = toBoard(e);
-    if (asking) return sendQ(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
-    const qz = board && isLive() && board.quiz;
-    if (qz && !qz.res) answerQuiz(Math.round(x * 10) / 10, Math.round(y * 10) / 10);
+    ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    try { svg.setPointerCapture(e.pointerId); } catch (er) {}
+    if (ptrs.size === 2) {
+      const [a, b] = [...ptrs.values()];
+      gest = { kind: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, s0: zs, mid: toBoard({ clientX: (a[0] + b[0]) / 2, clientY: (a[1] + b[1]) / 2 }) };
+    } else if (ptrs.size === 1) gest = { kind: 'tap', x: e.clientX, y: e.clientY, t: Date.now(), pt: toBoard(e), moved: false };
   });
+  svg.addEventListener('pointermove', e => {
+    if (!ptrs.has(e.pointerId) || !gest) return;
+    const last = ptrs.get(e.pointerId); ptrs.set(e.pointerId, [e.clientX, e.clientY]);
+    if (gest.kind === 'pinch' && ptrs.size >= 2) {
+      const [a, b] = [...ptrs.values()];
+      setZoom(gest.s0 * Math.hypot(a[0] - b[0], a[1] - b[1]) / gest.d0, gest.mid);
+    } else if (gest.kind === 'tap' || gest.kind === 'pan') {
+      if (gest.kind === 'tap' && Math.hypot(e.clientX - gest.x, e.clientY - gest.y) > 8) gest.kind = 'pan';
+      if (gest.kind === 'pan' && zs > 1 && zc) { const u = unitsPerPx(); zc[0] -= (e.clientX - last[0]) * u; zc[1] -= (e.clientY - last[1]) * u; applyView(); }
+    }
+  });
+  const ptrEnd = e => {
+    if (!ptrs.has(e.pointerId)) return;
+    ptrs.delete(e.pointerId);
+    const g = gest;
+    if (ptrs.size === 0) gest = null;
+    else if (g && g.kind === 'pinch') gest = { kind: 'pan' };   // one finger left after a pinch: keep moving, never a tap
+    if (!g || g.kind !== 'tap' || e.type === 'pointercancel' || Date.now() - g.t > 600) return;
+    const [x, y] = g.pt.map(v => Math.round(v * 10) / 10);
+    const qz = board && isLive() && board.quiz;
+    if (qz && !qz.res && !asking) return answerQuiz(x, y);
+    if (isLive() || asking) sendQ(x, y);
+  };
+  svg.addEventListener('pointerup', ptrEnd);
+  svg.addEventListener('pointercancel', ptrEnd);
+  // stop the phone from zooming the whole page (that is what got stuck)
+  ['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault(), { passive: false }));
   function celebrate() {
     const t = team();
     if (!t || !t.star || !joined) return;
@@ -485,16 +560,19 @@ function startPlayer(room, keyStr) {
       TEAM = b.team || null;
       const prev = board;
       board = b;
-      if (!practice) {
+      if (!practice && !b.live) { gDraft.innerHTML = ''; }
+      else if (!practice) {
         setLook(b.look, b.court === 'full');
-        const newStep = !prev || prev.si !== b.si || changedDrill;
+        const wasOff = !prev || !prev.live || !prev.step;
+        if (wasOff || changedDrill) resetZoom();
+        const newStep = wasOff || prev.si !== b.si || changedDrill;
         const same = prev && !newStep && JSON.stringify(prev.step) === JSON.stringify(b.step);
-        if (!same) showStep(b.step, newStep ? { animate: !first && !changedDrill, dur: b.dur || 900 } : { animate: true, live: true });
+        if (!same) showStep(b.step, newStep ? { animate: !wasOff && !changedDrill, dur: b.dur || 900 } : { animate: true, live: true });
         gDraft.innerHTML = b.draft && b.live ? markSVG(b.draft, L) : '';
       }
       if (b.quiz && myAns && myAns.qid !== b.quiz.id) myAns = null;
       if (b.quiz && b.quiz.res) quizResult();
-      if (!joined) { const k = JSON.stringify((b.team && b.team.roster) || []); if (k !== rosterKey) { rosterKey = k; joinScreen(); } return; }
+      if (!joined) { const k = JSON.stringify((b.team && b.team.roster) || []); if (k !== rosterKey) { const firstList = rosterKey === null; rosterKey = k; if (firstList || document.querySelector('.roster')) joinScreen(); } return; }
       header(); footer(); body(); refreshSheet(); celebrate();
     } else if (sub === 'coach') {
       coachOn = text === '1'; header(); footer(); body();
@@ -524,6 +602,7 @@ function startPlayer(room, keyStr) {
   }
   function hello() {
     if (!joined) return;
+    if (me.guest) return;
     link && link.pub('who/' + me.id, JSON.stringify({ name: me.name, rid: me.rid || null, reg: me.reg || null, style: me.style, t: Date.now() }), true);
   }
   // Listen from the start, so the team list is there for the join screen.
@@ -537,9 +616,9 @@ function startPlayer(room, keyStr) {
   addEventListener('pagehide', () => link && joined && link.pub('who/' + me.id, '', true));
 
   function enter(firstTime) {
-    joined = true; ME_RID = me.rid || null; store.set('cb.me', me);
+    joined = true; ME_RID = me.rid || null; if (!me.guest) store.set('cb.me', me);
     $('stage').hidden = false; under.innerHTML = '';
-    if (board) showStep(board.step, {});
+    if (board && board.step) { setLook(board.look, board.court === 'full'); showStep(board.step, {}); }
     header(); footer(); body(); hello(); celebrate();
     welcome('היי ' + me.name + '! 🏀', firstTime ? 'ברוכה הבאה ל' + teamName() : 'יאללה, נכנסת');
     if (firstTime) setTimeout(() => openSheet('העיצוב שלי', styleSheet), 1800);
@@ -551,6 +630,15 @@ function startPlayer(room, keyStr) {
     const roster = ((team() && team().roster) || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'he'));
     // already signed up on this phone: straight in
     if (me.rid && (roster.some(g => g.id === me.rid) || me.reg)) { enter(false); return; }
+    if (me.guest) {
+      $('stage').hidden = true; top.innerHTML = ''; bottom.innerHTML = '';
+      under.innerHTML = `<div class="join fest"><div class="joinTop"><div class="crest">הכ"א</div></div><h1>זה הקישור של הבנות</h1>
+        <p>אתה המאמן. מכאן אפשר רק לראות מה הבנות רואות. לא תופיע ברשימה שלהן.</p>
+        <button class="pri" id="gView">לראות כמו הבנות</button><button class="ghost" id="gCoach">ללוח המאמן</button></div>`;
+      $('gView').onclick = () => enter(false);
+      $('gCoach').onclick = () => { location.href = location.pathname; };
+      return;
+    }
     $('stage').hidden = true;
     top.innerHTML = ''; bottom.innerHTML = '';
     const form = signUp || !roster.length;
@@ -565,19 +653,25 @@ function startPlayer(room, keyStr) {
         <div class="roster">${roster.map(g => `<button type="button" data-rid="${esc(g.id)}"><b>${esc(g.num || '·')}</b>${esc(g.name)}</button>`).join('')}</div>
         <button type="button" id="imNew">אני לא ברשימה, אני חדשה</button>`}
       ${!board ? '<p class="small">מתחברת ללוח…</p>' : ''}</form>`;
-    under.querySelectorAll('[data-rid]').forEach(el => el.onclick = () => {
+    under.querySelectorAll('[data-rid]').forEach(el => el.onclick = async () => {
       const g = roster.find(x => x.id === el.dataset.rid);
+      if (!g) return;
+      const ok = await dialog('זו את?', `<p class="big">${esc(g.name)}${g.num ? ' #' + esc(g.num) : ''}</p>`, [{ label: 'כן, זו אני', value: true, cls: 'pri' }, { label: 'לא', value: false }]);
+      if (!ok) return;
       me.rid = g.id; me.name = g.name; me.reg = null; enter(false);
     });
     if ($('imNew')) $('imNew').onclick = () => { signUp = true; joinScreen(); };
     if ($('backList')) $('backList').onclick = () => { signUp = false; joinScreen(); };
-    $('joinF').onsubmit = e => {
+    $('joinF').onsubmit = async e => {
       e.preventDefault();
       if (!form) return;
       const n = $('nm').value.trim().slice(0, 20);
       if (!n) { $('nmErr').textContent = 'צריך לכתוב שם'; return; }
       const same = roster.find(g => g.name.trim() === n);
-      if (same) { me.rid = same.id; me.name = same.name; me.reg = null; enter(false); return; }
+      if (same) {
+        const mine = await dialog('כבר יש ' + n + ' ברשימה', `<p>${esc(same.name)}${same.num ? ' #' + esc(same.num) : ''}: זו את?</p>`, [{ label: 'כן, זו אני', value: true, cls: 'pri' }, { label: 'לא, אני מישהי אחרת', value: false }]);
+        if (mine) { me.rid = same.id; me.name = same.name; me.reg = null; enter(false); return; }
+      }
       me.name = n; me.rid = 'g' + me.id.slice(0, 12);
       me.reg = { name: n, num: $('nnum').value.replace(/\D/g, '').slice(0, 2), pos: +$('npos').value || 0 };
       enter(true);
@@ -635,6 +729,10 @@ function startCoach() {
     const d = drill();
     return { t: Date.now(), live: S.live, teamName: curT().name, quiz: quizPayload(), team: teamPayload(), look: S.look, court: d.court === 'full' ? 'full' : 'half', legend: S.legend, title: d.name, notes: d.notes || '', si: S.step, sn: d.steps.length, step: step(), dur: 1100, draft: liveDraft() };
   }
+  // What the girls get while he prepares: the team, never the board
+  function offAir() {
+    return { t: Date.now(), live: false, quiz: null, teamName: curT().name, team: teamPayload(), look: S.look, court: 'half', legend: S.legend, title: '', notes: '', si: 0, sn: 0, step: null, dur: 1100 };
+  }
   function liveDraft() {
     if (!drag || drag.kind !== 'line' || drag.pts.length < 2) return null;
     return { type: tool, color: S.color || undefined, pts: drag.pts.filter((p, i, a) => i % 2 === 0 || i === a.length - 1).map(p => [+p[0].toFixed(1), +p[1].toFixed(1)]) };
@@ -648,8 +746,7 @@ function startCoach() {
     const go = async () => {
       if (!link || !keys) return;
       let p;
-      if (S.live) { p = payload(); lastSent = p; }
-      else p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, quiz: null, teamName: curT().name, look: S.look, legend: S.legend, team: teamPayload() });
+      p = S.live ? payload() : offAir();
       const text = JSON.stringify(p);
       link.pub('board', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
     };
@@ -1390,7 +1487,7 @@ function startCoach() {
   async function retireLink() {
     const old = link; link = null;
     if (!old || !keys) { if (old) old.end(); return; }
-    const p = Object.assign({}, lastSent || payload(), { t: Date.now(), live: false, quiz: null, teamName: curT().name, team: teamPayload() });
+    const p = offAir();
     const text = JSON.stringify(p);
     old.pub('board', JSON.stringify({ p: text, s: await Net.Keys.sign(keys.priv, text) }), true);
     old.pub('coach', '0', true);

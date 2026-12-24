@@ -225,3 +225,14 @@ body:not(.full):not(.fs) #quizBar { top: 58px; left: 6px; }
 .chips.teams { flex-wrap: wrap; }
 @media (prefers-reduced-motion: reduce) { .bounce, .floatE, .hello { animation: none; } }
 .party.soft { background: #0007; }
+
+/* girls: tap to ask, zoom the court */
+.askHint { margin: 4px 8px 0; padding: 7px 10px; border-radius: 10px; background: var(--panel); color: var(--mute); font-size: 13px; text-align: center; line-height: 1.4; }
+.askHint b { color: var(--ink); }
+#zoomBar { position: absolute; top: 8px; left: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
+#zoomBar button { width: 38px; height: 38px; padding: 0; border-radius: 50%; font-size: 20px; line-height: 1; background: #000a; color: #fff; border: 1px solid #fff3; }
+#zoomBar button[hidden] { display: none; }
+body[data-role="coach"] #zoomBar { display: none; }
+#dlgBody p.big { font-size: 24px; font-weight: 700; text-align: center; margin: 8px 0; }
+select { font-size: 16px; }
+html, body { touch-action: manipulation; }
